@@ -1,4 +1,4 @@
-import {TIPS,clamp,mix,dist} from './gestures.js?v=ink2';
+import {TIPS,clamp,mix,dist} from './gestures.js?v=flow1';
 
 const TAU=Math.PI*2;
 
@@ -117,51 +117,65 @@ function stamp(c,kind,p,rx,ry,a,angle=0){
 export function inkSource(hand,kind){
   const xs=hand.points.map(p=>p.x),ys=hand.points.map(p=>p.y);
   const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
-  return {kind,p:{x:(x0+x1)/2,y:(y0+y1)/2},rx:(x1-x0)*.66+hand.scale*.24,ry:(y1-y0)*.66+hand.scale*.24};
+  return {kind,handId:hand.id,p:{x:hand.center.x*.65+(x0+x1)*.175,y:hand.center.y*.65+(y0+y1)*.175},rx:(x1-x0)*.66+hand.scale*.24,ry:(y1-y0)*.66+hand.scale*.24};
 }
 
+// Cache recent strokes in short time slices. Only new pigment is stamped
+// each frame; old strokes fade with a few composites regardless of path length.
 export class Ink {
-  marks=[]; drops=[]; previous=new Map();
-  draw(c,sources,now,opacity=1){
-    const keys=new Set(sources.map(s=>s.kind));
-    for(const kind of this.previous.keys())if(!keys.has(kind))this.previous.delete(kind);
+  layers=[]; drops=[]; previous=new Map();
+  layer(now,w,h){
+    const step=250,index=Math.floor(now/step);
+    if(w!==this.w||h!==this.h){this.layers=[];this.previous.clear();this.w=w;this.h=h}
+    const slot=index%8;
+    let layer=this.layers[slot];
+    if(!layer){
+      const tile=document.createElement('canvas'),scale=Math.min(1,720/Math.max(w,h));
+      tile.width=Math.ceil(w*scale);tile.height=Math.ceil(h*scale);
+      const ctx=tile.getContext('2d');ctx.scale(tile.width/w,tile.height/h);
+      layer=this.layers[slot]={tile,ctx,index:-1};
+    }
+    if(layer.index!==index){layer.ctx.clearRect(0,0,w,h);layer.index=index;layer.at=index*step}
+    return layer.ctx;
+  }
+  draw(c,sources,now,opacity,w,h){
+    const brushLayer=sources.length?this.layer(now,w,h):null;
     for(const s of sources){
-      const old=this.previous.get(s.kind);
+      const previous=this.previous.get(s.kind);
+      const old=previous?.segment===s.segment&&now-previous.at<440?previous:null;
       const moved=old?dist(old.p,s.p):0;
-      if(!old||moved>Math.max(4,s.rx*.09)||now-old.at>125){
-        const continuous=old&&now-old.at<380&&moved<240;
-        const n=continuous?Math.min(22,Math.ceil(moved/Math.max(4,s.rx*.13))||1):1;
+      const spacing=Math.max(2,Math.min(s.rx,s.ry)*.16);
+      if(!old||moved>=spacing||s.fresh&&now-old.at>130){
+        const n=old?Math.max(1,Math.ceil(moved/spacing)):1;
+        const angle=old&&moved>2?Math.atan2(s.p.y-old.p.y,s.p.x-old.p.x):-.25;
         for(let i=1;i<=n;i++){
-          const t=i/n,p=continuous?{x:mix(old.p.x,s.p.x,t),y:mix(old.p.y,s.p.y,t)}:s.p;
-          this.marks.push({...s,p,at:now,angle:continuous&&moved>3?Math.atan2(s.p.y-old.p.y,s.p.x-old.p.x):-.25});
+          const u=i/n,p=old?{x:mix(old.p.x,s.p.x,u),y:mix(old.p.y,s.p.y,u)}:s.p;
+          const rx=old?mix(old.rx,s.rx,u):s.rx,ry=old?mix(old.ry,s.ry,u):s.ry;
+          stamp(brushLayer,s.kind,p,rx*.55,ry*.39,.42*s.alpha,angle);
         }
-        const lastDrop=old?.dropAt??-Infinity;
-        let dropAt=lastDrop;
-        if(now-lastDrop>(moved>7?130:330)){
+        let dropAt=old?.dropAt??-Infinity;
+        if(s.fresh&&now-dropAt>(moved>7?130:330)){
           dropAt=now;
-          const angle=Math.random()*Math.PI*2, dx=Math.cos(angle),dy=Math.sin(angle);
+          const a=Math.random()*TAU,dx=Math.cos(a),dy=Math.sin(a);
           this.drops.push({kind:s.kind,x:s.p.x+dx*s.rx*.68,y:s.p.y+dy*s.ry*.56,
             vx:dx*(12+Math.random()*25),vy:-13+dy*19,r:.9+Math.random()*1.8,at:now,life:650+Math.random()*420});
         }
-        this.previous.set(s.kind,{p:s.p,at:now,dropAt});
+        this.previous.set(s.kind,{...s,at:now,dropAt});
       }
     }
-    this.marks=this.marks.filter(m=>now-m.at<1750).slice(-260);
-    c.save();c.globalAlpha*=opacity;
-    for(const m of this.marks){
-      const age=(now-m.at)/1750,k=1-age;
-      stamp(c,m.kind,m.p,m.rx*(.50+.17*age),m.ry*.39,k*k*.42,m.angle);
+    c.save();
+    for(const layer of this.layers.filter(Boolean).sort((a,b)=>a.index-b.index)){
+      const k=clamp(1-(now-layer.at)/1750,0,1);
+      if(k>0){c.globalAlpha=opacity*k*k;c.drawImage(layer.tile,0,0,w,h)}
     }
     this.drops=this.drops.filter(d=>now-d.at<d.life);
-    c.save();
     for(const d of this.drops){
       const age=(now-d.at)/1000;
-      c.globalAlpha=opacity*.82*(1-(now-d.at)/d.life);
-      c.fillStyle=d.kind==='ying'?'#100f13':'#faf8f0';
+      c.globalAlpha=opacity*.82*(1-(now-d.at)/d.life);c.fillStyle=d.kind==='ying'?'#100f13':'#faf8f0';
       c.beginPath();c.ellipse(d.x+d.vx*age,d.y+d.vy*age+64*age*age,d.r,d.r*(1+age*.58),0,0,TAU);c.fill();
     }
-    c.restore();
-    for(const s of sources)stamp(c,s.kind,s.p,s.rx,s.ry,.98);
+    c.globalAlpha=opacity;
+    for(const s of sources)stamp(c,s.kind,s.p,s.rx,s.ry,.98*s.alpha);
     c.restore();
   }
 }

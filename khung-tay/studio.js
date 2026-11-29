@@ -1,8 +1,10 @@
+import {InkTracker} from './ink-tracker.js?v=flow1';
+import {InkMotion} from './ink-motion.js?v=flow1';
 import {Jump,holdMs,foreheadTouch,speedLines} from './teleport.js';
 import {GestureSounds} from './sounds.js';
 import {PulseMic} from './microphone.js';
-import {TIPS,clamp,dist,describe,identify,cinemaPose,stackedFists,record,circle,heldCircle,voiceWords} from './gestures.js?v=ink2';
-import {observations,prism,poster,Ink,inkSource,taiji,sealDuration} from './effects.js?v=jump1';
+import {TIPS,clamp,dist,describe,identify,cinemaPose,stackedFists,record,circle,heldCircle,voiceWords} from './gestures.js?v=flow1';
+import {observations,prism,poster,Ink,inkSource,taiji,sealDuration} from './effects.js?v=flow1';
 
 const $=id=>document.getElementById(id);
 const view=$('view'),video=$('video'),canvas=$('canvas'),ctx=canvas.getContext('2d');
@@ -22,12 +24,18 @@ let selected='prism',mode='idle',generation=0,stream,modelsPromise,faceDetector;
 let w=900,h=600,previousVideo=-1,lastInfer=-Infinity,lastFace=-Infinity,face=null;
 let hands=[],slots=[],stack=null,lastStack=-Infinity,openSince=null,lastOpen=-Infinity,cinema=false;
 let charges=new Map(),pending=new Map(),paths=[[],[]],seal=null,ink=new Ink(),circleSince=null;
+const tracker=new InkTracker();
+let motion=new InkMotion(),brushes=[],lastCircleScan=-Infinity,lastEnds=[],lastApplied=-Infinity;
+function prepareInkTracking(){
+  tracker.prepare(base,modelBase+'/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task');
+}
 let pulseMic=null,voice=null,listening=false,restartTimer=0,voiceRun=0;
 let previewTime=performance.now();
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const put=(el,value)=>{if(el.textContent!==value)el.textContent=value};
 function sound(message){$('soundStatus').hidden=!message;put($('soundStatus'),message)}
 function choose(value){
+  if(mode==='live'&&value==='ritual')prepareInkTracking();
   selected=value;previewTime=performance.now();
   document.querySelectorAll('[data-guide]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.guide===value)));
   $('voiceOptions').hidden=value!=='ritual';
@@ -49,10 +57,11 @@ new ResizeObserver(resize).observe($('stage'));
 video.addEventListener('resize',resize);
 
 function clearRitual(){
-  charges.clear();pending.clear();paths=[[],[]];seal=null;ink=new Ink();circleSince=null;
+  charges.clear();pending.clear();paths=[[],[]];seal=null;ink=new Ink();motion=new InkMotion();brushes=[];circleSince=null;lastCircleScan=-Infinity;lastEnds=[];
 }
 function charge(kind,id){
   if(charges.get(kind)===id)return;
+  prepareInkTracking();
   charges.set(kind,id);paths[id]=[];seal=null;
 }
 function requestPower(kind){
@@ -123,7 +132,7 @@ $('voiceMode').onchange=()=>{if(listening){stopVoice();startVoice()}};
 mic.onclick=()=>listening?stopVoice('Mic đã tắt.'):startVoice();
 
 function reset(message){
-  generation++;mode='idle';stopVoice();clearRitual();jump.reset();clips.stop();lastSeenFace=-Infinity;
+  generation++;mode='idle';stopVoice();clearRitual();jump.reset();clips.stop();tracker.close();tracker.disabled=false;lastApplied=-Infinity;lastSeenFace=-Infinity;
   if(stream){for(const t of stream.getTracks()){t.onended=null;t.stop()}stream=null}
   video.srcObject=null;video.hidden=true;video.classList.remove('poster');
   hands=[];slots=[];stack=null;face=null;cinema=false;lastStack=lastOpen=lastFace=-Infinity;openSince=null;
@@ -154,6 +163,7 @@ async function start(){
     detector=await modelsPromise;if(run!==generation)return;
     mode='live';previousVideo=-1;lastInfer=-Infinity;video.hidden=false;camera.textContent='Tắt camera';
     counter.hidden=false;mic.disabled=false;$('fallback').hidden=selected!=='ritual';
+    if(selected==='ritual')prepareInkTracking();
     put($('badge'),'Trực tiếp');resize();
   }catch(e){
     if(run!==generation)return;
@@ -171,7 +181,7 @@ function inkSources(){
   });
 }
 function finishCircle(found,now){
-  const origins=inkSources();
+  const origins=brushes.length?brushes:inkSources();
   seal={...found,r:clamp(found.r,36,260),at:now,origins};
   paths=[[],[]];circleSince=null;
 }
@@ -182,7 +192,11 @@ function checkCircle(now){
     circleSince??=now;
     if(now-circleSince>=320){finishCircle(held,now);return}
   }else circleSince=null;
+  if(now-lastCircleScan<90)return;
   const [a,b]=paths;
+  const endA=a.at(-1),endB=b.at(-1);
+  if(endA===lastEnds[0]&&endB===lastEnds[1])return;
+  lastEnds=[endA,endB];lastCircleScan=now;
   let found;
   if(charges.size===2&&Math.min(a.length,b.length)>=6&&Math.abs(a.at(-1).t-b.at(-1).t)<550){
     // Opposite arcs can start together or at opposite sides of the circle.
@@ -203,16 +217,17 @@ function checkCircle(now){
   if(!found)for(const path of paths){found=circle(path,600);if(found)break}
   if(found)finishCircle(found,now);
 }
-function processHands(now){
-  if(faceDetector&&now-lastFace>320){
+function processHands(now,result,at){
+  lastApplied=at;
+  hands=identify(result.landmarks.map((points,i)=>describe(points.map(p=>({x:(1-p.x)*w,y:p.y*h,z:p.z*w})),result.handedness?.[i]?.[0]?.categoryName)),slots,at);
+  const needsFace=!charges.size||hands.some(h=>h.open||h.fingers[0]&&h.fingers[1]&&(!h.fingers[2]||!h.fingers[3]));
+  if(faceDetector&&needsFace&&now-lastFace>320){
     lastFace=now;
     try{
       const f=faceDetector.detectForVideo(video,now).detections[0]?.boundingBox;
       if(f){lastSeenFace=now;face={x:(1-(f.originX+f.width/2)/video.videoWidth)*w,y:(f.originY+f.height/2)/video.videoHeight*h,w:f.width/video.videoWidth*w,h:f.height/video.videoHeight*h}}else if(now-lastSeenFace>800)face=null;
     }catch{face=null;faceDetector.close();faceDetector=null}
   }
-  const result=detector.detectForVideo(video,now);
-  hands=identify(result.landmarks.map((points,i)=>describe(points.map(p=>({x:(1-p.x)*w,y:p.y*h,z:p.z*w})),result.handedness?.[i]?.[0]?.categoryName)),slots,now);
   const touchHand=face&&hands.find(hand=>foreheadTouch([hand],face));
   if(jump.trigger(Boolean(touchHand),now)){
     jump.capture(video,segmenter,face,touchHand.center,w,h);
@@ -220,7 +235,7 @@ function processHands(now){
     put($('badge'),'Dịch chuyển');put($('status'),'Khung hình đang dừng. Đổi chỗ ngay!');
     return;
   }
-  try{jump.sample(video,segmenter,now,!face&&!hands.length)}catch{segmenter?.close();segmenter=null}
+  try{if(!charges.size&&!seal)jump.sample(video,segmenter,now,!face&&!hands.length)}catch{segmenter?.close();segmenter=null}
   const pose=cinemaPose(hands,w,h,face);
   if(pose){if(now-lastOpen>650)openSince=null;openSince??=now;lastOpen=now}
   else if(now-lastOpen>150)openSince=null;
@@ -234,6 +249,7 @@ function processHands(now){
     if(now>until){pending.delete(kind);sound('Hết thời gian chờ. Bấm lại rồi chồng hai nắm đấm.')}
     else if(pair){pending.delete(kind);requestPower(kind)}
   }
+  if(charges.size&&!seal)motion.observe(inkSources(),at);
   if(!cinema&&!seal&&(!pair||charges.size===2)){
     for(const hand of hands){
       if([...charges.values()].includes(hand.id)||(hand.fingers[0]&&!hand.fingers[1]&&!hand.fingers[2]))record(paths[hand.id],paintingPoint(hand),now,600);
@@ -264,8 +280,16 @@ function live(now){
     return;
   }
   if(video.readyState<2)return;
-  if(video.currentTime!==previousVideo&&now-lastInfer>=55){
-    previousVideo=video.currentTime;lastInfer=now;processHands(now);
+  const packet=tracker.take();
+  if(charges.size&&packet&&now-packet.at>=430)tracker.fail();
+  const threaded=charges.size>0&&tracker.ready;
+  if(threaded&&packet&&packet.at>lastApplied&&now-packet.at<430){
+    processHands(now,packet.result,packet.at);
+  }
+  if(!jump.shot&&(!threaded||!tracker.busy)&&video.currentTime!==previousVideo&&now-lastInfer>=(threaded?30:55)){
+    previousVideo=video.currentTime;lastInfer=now;
+    if(threaded)tracker.send(video,now);
+    else processHands(now,detector.detectForVideo(video,now),now);
   }
   if(jump.shot){jump.draw(ctx,w,h,now);return}
   if(pulseMic?.pulse(now,awaitingPulse(now)))nextPulse();
@@ -275,7 +299,8 @@ function live(now){
   }
   const fade=seal?clamp(1-(now-seal.at)/620,0,1):1;
   if(!charges.size&&!seal)observations(ctx,hands);
-  ink.draw(ctx,seal?[]:inkSources(),now,fade);
+  brushes=seal?[]:motion.sample(now);
+  ink.draw(ctx,brushes,now,fade,w,h);
   if(seal)taiji(ctx,seal,now);
 }
 

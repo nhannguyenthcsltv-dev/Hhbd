@@ -27,12 +27,21 @@ export function identify(hands, slots, now) {
   const cost = (h,i) => {
     const prev=slots[i];
     if (!prev || now-prev.at>1000) return 140 + (h.label === (i?'Right':'Left')?0:35);
-    return dist(prev.center,h.center)+(prev.label&&h.label&&prev.label!==h.label?80:0);
+    const lead=clamp(now-prev.at,0,90);
+    const predicted={x:prev.center.x+prev.vx*lead,y:prev.center.y+prev.vy*lead};
+    return dist(predicted,h.center)+(prev.label&&h.label&&prev.label!==h.label?80:0);
   };
   const ids = hands.length===2 ?
     (cost(hands[0],0)+cost(hands[1],1)<=cost(hands[0],1)+cost(hands[1],0)?[0,1]:[1,0]):
     hands.map(h=>cost(h,0)<=cost(h,1)?0:1);
-  hands.forEach((h,i)=>{h.id=ids[i];slots[h.id]={center:h.center,label:h.label,at:now}});
+  hands.forEach((h,i)=>{
+    h.id=ids[i];
+    const prev=slots[h.id],dt=prev?now-prev.at:Infinity;
+    const follow=dt>0&&dt<260;
+    const vx=follow?mix(prev.vx,clamp((h.center.x-prev.center.x)/dt,-1.5,1.5),.62):0;
+    const vy=follow?mix(prev.vy,clamp((h.center.y-prev.center.y)/dt,-1.5,1.5),.62):0;
+    slots[h.id]={center:h.center,label:h.label||prev?.label,at:now,vx,vy};
+  });
   return hands;
 }
 
