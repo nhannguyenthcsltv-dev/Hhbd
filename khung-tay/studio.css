@@ -1,0 +1,12 @@
+:root{color-scheme:dark;font:16px/1.55 Inter,system-ui,sans-serif;color:#f5f5f7;background:#101218}
+*{box-sizing:border-box}body{margin:0}main{width:min(100% - 32px,900px);margin:clamp(16px,3.5vh,38px) auto 42px}header{display:flex;align-items:center;gap:.8rem;margin-bottom:16px}
+h1{font-size:clamp(1.75rem,3.5vw,2.65rem);line-height:1.1;letter-spacing:-.07em;margin:0;font-weight:680}.brand{display:grid;place-items:center;background:#b4ffe4;color:#102c28;width:37px;height:37px;border-radius:10px;font-size:1.9rem;line-height:1}
+.stage{width:100%;height:min(62svh,520px);position:relative;overflow:hidden;border:1px solid #343846;border-radius:18px;background:#090c13;isolation:isolate}
+#view{position:absolute;overflow:hidden}video,canvas{width:100%;height:100%;position:absolute;inset:0}video{transform:scaleX(-1);object-fit:fill}video.poster{filter:grayscale(1) contrast(1.13)}.badge{pointer-events:none;position:absolute;top:12px;left:12px;border:1px solid #ffffff21;border-radius:20px;background:#11151ec4;padding:4px 12px;color:#e3e8ef;font-size:.8rem;letter-spacing:.025em}
+.toolbar,.actions,.modes,#fallback{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}.toolbar{margin:16px 0 8px;justify-content:space-between}
+button{font:inherit;font-weight:650;color:#10251f;background:#b4ffe4;border:1px solid transparent;border-radius:9px;padding:.61rem 1.05rem;cursor:pointer}
+button:focus-visible{outline:3px solid #efa6ff;outline-offset:3px}button:disabled{opacity:.46;cursor:default}.secondary,.chip{background:#20242e;color:#e6e9f0;border-color:#373b46}
+button:hover:enabled{filter:brightness(1.12)}#counter{font-size:.86rem;color:#a6d8ca;font-variant-numeric:tabular-nums}
+p{margin:.35rem 0;color:#cbd0da}#soundStatus{font-size:.91rem;color:#c5d8ef}.guide{margin-top:18px;border-top:1px solid #323642;padding-top:16px}
+.chip{background:transparent;border-radius:20px;padding:.36rem .94rem;font-size:.91rem}.chip[aria-pressed=true]{background:#dce2f2;color:#141821}.guide p{max-width:76ch;margin-top:10px}#fallback{margin-top:10px}#fallback button{font-size:.89rem;padding:.44rem .8rem}[hidden]{display:none!important}
+@media(max-width:580px){main{width:calc(100% - 22px)}.stage{height:min(49svh,460px);border-radius:13px}.actions{gap:6px}.toolbar button{padding:.59rem .73rem}.chip{padding:.34rem .68rem}.badge{top:7px;left:7px}.toolbar{gap:7px}.guide{margin-top:12px}}
