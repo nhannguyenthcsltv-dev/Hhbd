@@ -41,7 +41,7 @@ export function cinemaPose(hands, width, height, face) {
   const [l,r]=[...hands].sort((a,b)=>a.center.x-b.center.x);
   const head = face || {x:width*.5,y:height*.36,w:width*.2,h:height*.32};
   return l.center.x<head.x-head.w*.35 && r.center.x>head.x+head.w*.35 &&
-    hands.every(h=>Math.abs(h.center.y-head.y)<head.h*.85) &&
+    hands.every(h=>Math.abs(h.center.y-head.y)<head.h*(face ? .85 : .64)) &&
     Math.abs(l.center.y-r.center.y)<head.h*1.05;
 }
 
@@ -65,9 +65,9 @@ export function record(path, p, now, scale) {
 
 // A loop must cover the full circumference in order. A line retraced to its
 // starting point and a zigzag inside a bounding box both fail these checks.
-export function circle(path, scale) {
+export function circle(path, scale, trimStart=true) {
   if(path.length<14) return null;
-  for(let start=0;start<=path.length-14;start+=2) {
+  for(let start=0;start<=(trimStart?path.length-14:0);start+=2) {
     const pts=path.slice(start);
     if(pts.at(-1).t-pts[0].t<380) continue;
     const xs=pts.map(p=>p.x),ys=pts.map(p=>p.y);
@@ -86,6 +86,25 @@ export function circle(path, scale) {
   return null;
 }
 
+// Two opposing C-shaped hands enclose a hole between the thumbs and indices.
+export function heldCircle(hands){
+  if(hands.length!==2 || hands.some(h=>h.fist))return null;
+  const [l,r]=[...hands].sort((a,b)=>a.center.x-b.center.x);
+  const scale=(l.scale+r.scale)/2;
+  const tips=[l.points[4],r.points[4],l.points[8],r.points[8]];
+  const [lt,rt,li,ri]=tips;
+  const mid=(a,b)=>({x:(a.x+b.x)/2,y:(a.y+b.y)/2});
+  const top=mid(li,ri),bottom=mid(lt,rt);
+  const height=dist(top,bottom),width=dist(l.center,r.center);
+  if(dist(lt,rt)>scale*.95||dist(li,ri)>scale*.95||height<scale*.64||width<scale*1.03||
+     width>scale*3.5||height/width<.34||height/width>1.5)return null;
+  if(Math.max(lt.x,li.x)<l.center.x+scale*.16 || Math.min(rt.x,ri.x)>r.center.x-scale*.16)return null;
+  return {x:(l.center.x+r.center.x+top.x+bottom.x)/4,y:(top.y+bottom.y)/2,r:(width+height)/4};
+}
+
 export function voiceWords(text) {
-  return (text.toLowerCase().match(/\b(ying|yin|yeng|yang|young)\b/g)||[]).map(w=>['yang','young'].includes(w)?'yang':'ying');
+  const normalized=text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d');
+  const dark=['ying','yin','yinh','yeng','in','inh','am','den','duoi'];
+  const light=['yang','young','giang','dang','duong','trang','tren'];
+  return (normalized.match(/[a-z]+/g)||[]).flatMap(w=>dark.includes(w)?['ying']:light.includes(w)?['yang']:[]);
 }

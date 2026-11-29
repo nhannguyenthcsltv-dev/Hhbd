@@ -10,3 +10,6 @@ button:hover:enabled{filter:brightness(1.12)}#counter{font-size:.86rem;color:#a6
 p{margin:.35rem 0;color:#cbd0da}#soundStatus{font-size:.91rem;color:#c5d8ef}.guide{margin-top:18px;border-top:1px solid #323642;padding-top:16px}
 .chip{background:transparent;border-radius:20px;padding:.36rem .94rem;font-size:.91rem}.chip[aria-pressed=true]{background:#dce2f2;color:#141821}.guide p{max-width:76ch;margin-top:10px}#fallback{margin-top:10px}#fallback button{font-size:.89rem;padding:.44rem .8rem}[hidden]{display:none!important}
 @media(max-width:580px){main{width:calc(100% - 22px)}.stage{height:min(49svh,460px);border-radius:13px}.actions{gap:6px}.toolbar button{padding:.59rem .73rem}.chip{padding:.34rem .68rem}.badge{top:7px;left:7px}.toolbar{gap:7px}.guide{margin-top:12px}}
+
+#voiceOptions{display:flex;align-items:center;gap:.65rem;flex-wrap:wrap;margin:.8rem 0;color:#cbd0da}
+#voiceMode{font:inherit;padding:.42rem .62rem;border:1px solid #424854;border-radius:8px;background:#20242e;color:#f1f5f9}

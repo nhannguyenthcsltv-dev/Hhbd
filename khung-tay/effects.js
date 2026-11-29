@@ -1,7 +1,7 @@
-import {TIPS,clamp,mix,dist} from './gestures.js';
+import {TIPS,clamp,mix,dist} from './gestures.js?v=ink2';
 
 const TAU=Math.PI*2;
-const colors=['#4dfbe0','#2596ff','#7c5bff','#e05bfe','#ff83b3','#57bcff'];
+
 function line(c,a,b){c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.stroke()}
 function disc(c,x,y,r,fill){c.beginPath();c.arc(x,y,Math.max(.01,r),0,TAU);c.fillStyle=fill;c.fill()}
 function loop(c,x,y,r,color,width=1){c.beginPath();c.arc(x,y,r,0,TAU);c.strokeStyle=color;c.lineWidth=width;c.stroke()}
@@ -17,47 +17,60 @@ export function observations(c,hands) {
   }
 }
 
-export function prism(c,hands,time) {
-  const [a,b]=[...hands].sort((u,v)=>u.center.x-v.center.x);
-  const x=(a.center.x+b.center.x)*.5, y=(a.center.y+b.center.y)*.5;
-  const radius=clamp(dist(a.center,b.center)*.32,22,185);
-  const roll=Math.atan2(b.center.y-a.center.y,b.center.x-a.center.x);
-  const tilt=clamp(((a.points[8].y-a.center.y)+(b.points[8].y-b.center.y))/(a.scale+b.scale),-1,1)*.52;
-  const yaw=time*.00032+(a.points[8].x-a.points[20].x)/(a.scale||1)*.45;
-  // One ring per hand. Each fingertip independently stretches its own facet.
-  function ring(hand, layer) {
-    return TIPS.map((tip,i)=>{
-      const p=hand.points[tip], extension=clamp(dist(p,hand.center)/hand.scale,.25,2.4);
-      const depth=clamp((p.z||0)/hand.scale,-1.6,1.6);
-      const angle=i*TAU/5+yaw+layer*.3+depth*.16;
-      const reach=.71+extension*.23;
-      return [Math.cos(angle)*reach,Math.sin(angle)*reach,layer*(.55+.12*extension)-depth*.12];
-    });
+// The projected vertices are the ten tracked fingertips themselves. The depth
+// estimates only affect face order and shading, never the screen anchors.
+let negativeFrame, grayFrame, lastNegative=-Infinity;
+function negative(video,now){
+  if(!video?.videoWidth)return null;
+  if(!negativeFrame)negativeFrame=document.createElement('canvas');
+  if(now-lastNegative<90)return negativeFrame;
+  const ratio=Math.min(1,360/Math.max(video.videoWidth,video.videoHeight));
+  const w=Math.round(video.videoWidth*ratio),h=Math.round(video.videoHeight*ratio);
+  if(negativeFrame.width!==w||negativeFrame.height!==h){negativeFrame.width=w;negativeFrame.height=h}
+  const f=negativeFrame.getContext('2d',{willReadFrequently:true});
+  f.drawImage(video,0,0,w,h);
+  const image=f.getImageData(0,0,w,h),pixels=image.data;
+  for(let i=0;i<pixels.length;i+=4){
+    const luminance=255-(.2126*pixels[i]+.7152*pixels[i+1]+.0722*pixels[i+2]);
+    pixels[i]=pixels[i+1]=pixels[i+2]=luminance;
   }
-  const xyz=[...ring(a,-1),...ring(b,1),[0,0,-1.38],[0,0,1.38]];
-  const v=xyz.map(([u,v,z])=>{
-    const depth=v*Math.cos(tilt)+z*Math.sin(tilt),up=z*Math.cos(tilt)-v*Math.sin(tilt);
-    const k=radius*3.8/(4.2-depth);
-    return {x:x+k*(u*Math.cos(roll)-up*Math.sin(roll)),y:y+k*(u*Math.sin(roll)+up*Math.cos(roll)),z:depth};
-  });
-  [a,b].forEach((hand,j)=>TIPS.forEach((t,i)=>{
-    c.strokeStyle=j?'rgba(255,153,237,.48)':'rgba(112,244,255,.48)';c.lineWidth=1;
-    line(c,hand.points[t],v[i+5*j]);
-  }));
+  f.putImageData(image,0,0);
+  grayFrame??=document.createElement('canvas');
+  if(grayFrame.width!==w||grayFrame.height!==h){grayFrame.width=w;grayFrame.height=h}
+  const gray=grayFrame.getContext('2d');gray.drawImage(negativeFrame,0,0);
+  gray.globalCompositeOperation='difference';gray.fillStyle='white';gray.fillRect(0,0,w,h);gray.globalCompositeOperation='source-over';
+  lastNegative=now;return negativeFrame;
+}
+
+export function prism(c,hands,now,video,w,h) {
+  const [a,b]=[...hands].sort((l,r)=>l.center.x-r.center.x);
+  const rings=[a,b].map(hand=>TIPS.map(t=>hand.points[t]));
+  const vertices=rings.map((ring,i)=>ring.map(p=>({...p,z:(p.z||0)-[a,b][i].scale*.55})));
+  const palette=['38,103,114','68,60,121','70,82,100','117,54,89','34,82,90','55,63,100','80,55,91'];
   const faces=[];
   for(let i=0;i<5;i++){
-    const n=(i+1)%5;faces.push([10,i,n],[i,n,i+5],[n,n+5,i+5],[11,n+5,i+5]);
+    const j=(i+1)%5;
+    faces.push([vertices[0][i],vertices[1][i],vertices[1][j],vertices[0][j]]);
   }
-  const sorted=faces.map((f,i)=>({f,i,z:f.reduce((s,j)=>s+v[j].z,0)/3})).sort((a,b)=>a.z-b.z);
+  faces.push(...vertices);
+  const depth=f=>f.reduce((s,p)=>s+p.z,0)/f.length;
+  const panels=faces.map((face,id)=>({face,id,z:depth(face)})).sort((a,b)=>b.z-a.z);
+  const inverse=negative(video,now);
   c.save();c.lineJoin='round';
-  for(const {f,i,z} of sorted){
-    const [a,b,d]=f.map(j=>v[j]);
-    const grad=c.createLinearGradient(a.x,a.y,(b.x+d.x)/2+.01,(b.y+d.y)/2);
-    grad.addColorStop(0,colors[i%6]);grad.addColorStop(1,colors[(i+2)%6]);
-    c.beginPath();c.moveTo(a.x,a.y);c.lineTo(b.x,b.y);c.lineTo(d.x,d.y);c.closePath();
-    c.globalAlpha=clamp(.51+z*.22,.3,.86);c.fillStyle=grad;c.fill();
-    c.globalAlpha=.76;c.strokeStyle='#c8f5ff';c.lineWidth=1.25;c.stroke();
+  for(const {face,id} of panels){
+    c.beginPath();face.forEach((p,i)=>i?c.lineTo(p.x,p.y):c.moveTo(p.x,p.y));c.closePath();
+    const frame=id===2?inverse:(id===0&&a.frame&&b.frame?grayFrame:null);
+    if(frame&&video){
+      c.save();c.clip('evenodd');c.translate(w,0);c.scale(-1,1);c.globalAlpha=id===0?.94:.68;c.drawImage(frame,0,0,w,h);c.restore();
+    }
+    const [p,q,r]=face;
+    const tilt=clamp(Math.abs((q.z-p.z)+(r.z-p.z))*.002,0,.13);
+    const grad=c.createLinearGradient(p.x,p.y,r.x+.001,r.y);
+    grad.addColorStop(0,'rgba('+palette[id]+','+(.40+tilt)+')');grad.addColorStop(1,'rgba('+palette[id]+',.20)');
+    c.fillStyle=grad;c.fill('evenodd');c.strokeStyle='rgba(178,192,210,.26)';c.lineWidth=1;c.stroke();
   }
+  c.strokeStyle='rgba(217,227,235,.83)';c.lineWidth=1.6;
+  for(let i=0;i<5;i++)line(c,rings[0][i],rings[1][i]);
   c.restore();
 }
 
@@ -76,92 +89,107 @@ export function poster(c,w,h) {
   c.restore();
 }
 
-export class Aura {
-  particles=[]; bursts=[]; previous=new Map(); lastTime=null;
-  ignite(p,kind,size,now) {
-    const dark=kind==='ying';
-    this.bursts.push({x:p.x,y:p.y,at:now,size,dark});
-    for(let i=0;i<65;i++){
-      const angle=Math.random()*TAU,v=size*(.7+Math.random()*2.6);
-      this.particles.push({x:p.x,y:p.y,dx:Math.cos(angle)*v,dy:Math.sin(angle)*v,
-        life:0,max:.45+Math.random()*.8,r:1+Math.random()*3.2,dark,angle});
-    }
+// Reuse two dry-brush stamps. Individual bristles follow the direction of
+// the stroke and leave gaps where the paper would catch less pigment.
+function brush(dark){
+  const tile=document.createElement('canvas');tile.width=tile.height=180;
+  const c=tile.getContext('2d'),tone=dark?'15,15,19':'250,248,240';
+  let seed=2917;
+  function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
+  const halo=c.createRadialGradient(90,90,2,90,90,88);
+  halo.addColorStop(0,'rgba('+tone+',.52)');halo.addColorStop(.64,'rgba('+tone+',.42)');halo.addColorStop(1,'rgba('+tone+',0)');
+  c.fillStyle=halo;c.fillRect(0,0,180,180);
+  c.lineCap='round';
+  for(let i=0;i<930;i++){
+    const dy=(rand()*2-1)*83,extent=Math.sqrt(83*83-dy*dy),x=90+(2*rand()-1)*extent;
+    const end=Math.min(90+extent,x+2+rand()*39), y=90+dy;
+    c.strokeStyle='rgba('+tone+','+(.06+rand()*.22)+')';c.lineWidth=.35+rand()*1.8;
+    c.beginPath();c.moveTo(x,y);c.quadraticCurveTo((x+end)/2,y+(rand()-.5)*5,end,y+(rand()-.5)*2);c.stroke();
   }
-  draw(c, sources, now) {
-    const dt=clamp((now-(this.lastTime??now))/1000,0,.06);
-    this.lastTime=now;
+  return tile;
+}
+const brushes={};
+function stamp(c,kind,p,rx,ry,a,angle=0){
+  if(a<=.002)return;
+  c.save();c.translate(p.x,p.y);c.rotate(angle);c.globalAlpha*=a;
+  brushes[kind]??=brush(kind==='ying');c.drawImage(brushes[kind],-rx,-ry,2*rx,2*ry);c.restore();
+}
+export function inkSource(hand,kind){
+  const xs=hand.points.map(p=>p.x),ys=hand.points.map(p=>p.y);
+  const x0=Math.min(...xs),x1=Math.max(...xs),y0=Math.min(...ys),y1=Math.max(...ys);
+  return {kind,p:{x:(x0+x1)/2,y:(y0+y1)/2},rx:(x1-x0)*.66+hand.scale*.24,ry:(y1-y0)*.66+hand.scale*.24};
+}
+
+export class Ink {
+  marks=[]; previous=new Map();
+  draw(c,sources,now,opacity=1){
     const keys=new Set(sources.map(s=>s.kind));
-    for(const k of this.previous.keys()) if(!keys.has(k)) this.previous.delete(k);
-    for(const {p,kind,size} of sources){
-      const dark=kind==='ying', old=this.previous.get(kind);
-      const last=old&&dist(old,p)<200?old:p;
-      const n=Math.min(24,Math.ceil(dist(last,p)/4)+Math.ceil(dt*100));
-      for(let i=0;i<n;i++){
-        const a=Math.random()*TAU,k=Math.random(),r=Math.random()*size*.5,speed=5+Math.random()*30;
-        this.particles.push({x:mix(last.x,p.x,k)+Math.cos(a)*r,y:mix(last.y,p.y,k)+Math.sin(a)*r,
-          dx:Math.cos(a)*speed,dy:Math.sin(a)*speed-9,life:0,max:1+Math.random()*1.15,r:1+Math.random()*4,dark,angle:a});
+    for(const kind of this.previous.keys())if(!keys.has(kind))this.previous.delete(kind);
+    for(const s of sources){
+      const old=this.previous.get(s.kind);
+      const moved=old?dist(old.p,s.p):0;
+      if(!old||moved>Math.max(4,s.rx*.09)||now-old.at>125){
+        const continuous=old&&now-old.at<380&&moved<240;
+        const n=continuous?Math.min(22,Math.ceil(moved/Math.max(4,s.rx*.13))||1):1;
+        for(let i=1;i<=n;i++){
+          const t=i/n,p=continuous?{x:mix(old.p.x,s.p.x,t),y:mix(old.p.y,s.p.y,t)}:s.p;
+          this.marks.push({...s,p,at:now,angle:continuous&&moved>3?Math.atan2(s.p.y-old.p.y,s.p.x-old.p.x):-.25});
+        }
+        this.previous.set(s.kind,{p:s.p,at:now});
       }
-      this.previous.set(kind,{...p});
     }
-    if(this.particles.length>900)this.particles.splice(0,this.particles.length-900);
-    c.save();
-    this.particles=this.particles.filter(p=>p.life<p.max);
-    for(const p of this.particles){
-      p.life+=dt;p.x+=(p.dx+Math.sin(p.angle+p.life*4)*12)*dt;p.y+=p.dy*dt;
-      c.globalAlpha=clamp(1-p.life/p.max,0,1);
-      const r=p.r*(1+p.life*.65);
-      disc(c,p.x,p.y,r+.75,p.dark?'#9b8ab4':'#73788c');
-      disc(c,p.x,p.y,r,p.dark?'#12101d':'#fffdf4');
+    this.marks=this.marks.filter(m=>now-m.at<1750).slice(-260);
+    c.save();c.globalAlpha*=opacity;
+    for(const m of this.marks){
+      const age=(now-m.at)/1750,k=1-age;
+      stamp(c,m.kind,m.p,m.rx*(.50+.17*age),m.ry*.39,k*k*.38,m.angle);
     }
+    for(const s of sources)stamp(c,s.kind,s.p,s.rx,s.ry,.92);
     c.restore();
-    this.bursts=this.bursts.filter(b=>now-b.at<720);
-    for(const b of this.bursts){
-      const t=(now-b.at)/720,r=b.size*(.48+2.35*(1-(1-t)**2));
-      c.save();c.globalAlpha=(1-t)**1.4;
-      loop(c,b.x,b.y,r,b.dark?'#160c23':'#fffbe8',2.2+4*(1-t));
-      loop(c,b.x,b.y,r+2,b.dark?'#c5aacd':'#e5ddba',.9);
-      c.restore();
-    }
-    for(const {p,kind,size} of sources) {
-      const dark=kind==='ying',r=size*(1+.05*Math.sin(now*.007));
-      const halo=c.createRadialGradient(p.x,p.y,r*.14,p.x,p.y,r*1.4);
-      halo.addColorStop(0,dark?'#06040b':'#fff');halo.addColorStop(.58,dark?'rgba(18,7,33,.86)':'rgba(247,241,216,.8)');halo.addColorStop(1,'transparent');
-      disc(c,p.x,p.y,r*1.4,halo);
-      c.save();c.translate(p.x,p.y);c.rotate(now*.0017*(dark?-1:1));
-      for(let i=0;i<4;i++){
-        c.rotate(Math.PI/2);c.strokeStyle=dark?'#bba6d7':'#fffbe6';c.lineWidth=1.4;
-        c.beginPath();c.ellipse(0,0,r*(1+i*.06),r*.48,.5,-1,2.5);c.stroke();
-      }
-      c.restore();disc(c,p.x,p.y,r*.23,dark?'#08060e':'#fff');
-    }
   }
 }
 
-export function bagua(c,s,now) {
-  const elapsed=(now-s.at)/1000;
-  if(elapsed<0 || elapsed>=4.8)return;
-  const radius=s.r*(.68+.32*Math.min(1,elapsed*3));
-  c.save();c.translate(s.x,s.y);c.scale(radius,radius);
-  c.globalAlpha=Math.min(1,elapsed*5,(4.8-elapsed)*2);
-  const glow=c.createRadialGradient(0,0,.55,0,0,1.42);
-  glow.addColorStop(0,'rgba(30,23,50,0)');glow.addColorStop(.69,'rgba(176,162,240,.40)');glow.addColorStop(1,'transparent');
-  disc(c,0,0,1.42,glow);disc(c,0,0,1,'rgba(13,11,23,.88)');
-  c.rotate(elapsed*.20);
-  for(const r of [.59,.95,1,1.06])loop(c,0,0,r,'#e8dbbd',.009);
-  // Earlier Heaven arrangement, Qian at the top. Bits run from inside outward.
-  const trigrams=['111','011','010','001','000','100','101','110'];
-  trigrams.forEach((bits,i)=>{
-    c.save();c.rotate(i*TAU/8);
-    for(let j=0;j<3;j++){
-      c.fillStyle='#fff6df';const y=-.69-j*.081;
-      if(bits[j]==='1')c.fillRect(-.16,y,.32,.039);
-      else {c.fillRect(-.16,y,.126,.039);c.fillRect(.034,y,.126,.039)}
+// Sample just the painted disc of the supplied reference. Fade unpainted gaps
+// near the rim so the camera shows through the dry brush edges.
+const symbol=document.createElement('canvas'),reference=new Image();
+symbol.width=symbol.height=384;
+reference.onload=()=>{
+  const c=symbol.getContext('2d',{willReadFrequently:true}),n=symbol.width;
+  c.drawImage(reference,216,22,384,384,0,0,n,n);
+  const img=c.getImageData(0,0,n,n),px=img.data;
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+    const i=4*(y*n+x),radius=Math.hypot((x-192)/184,(y-192)/181);
+    const paper=px[i]/255;
+    const interior=1-clamp((radius-.87)/.105,0,1);
+    const edge=1-clamp((radius-.985)/.038,0,1);
+    px[i+3]=255*edge*(1-paper*(1-interior));
+  }
+  c.putImageData(img,0,0);
+};
+reference.src=new URL('./ink.webp',import.meta.url).href;
+
+export const sealDuration=5600;
+const ease=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
+export function taiji(c,s,now){
+  const age=now-s.at;
+  if(age<0||age>=sealDuration)return;
+  const join=ease(age/1250),reveal=ease((age-240)/1060);
+  const fade=ease((sealDuration-age)/950);
+  const rotation=.13*join+.000055*age;
+  c.save();c.globalAlpha*=fade;
+  // The last two brush positions travel along opposing arcs into the disc.
+  for(const [i,src] of (s.origins||[]).entries()){
+    const a=Math.atan2(src.p.y-s.y,src.p.x-s.x);
+    const target=i?Math.PI*.67:-Math.PI*.33;
+    const turn=Math.atan2(Math.sin(target-a),Math.cos(target-a));
+    for(let j=0;j<11;j++){
+      const u=Math.max(0,join-j*.025),angle=a+u*(turn+.4*Math.sin(Math.PI*u));
+      const radius=mix(dist(src.p,s),s.r*.53,u);
+      stamp(c,src.kind,{x:s.x+radius*Math.cos(angle),y:s.y+radius*Math.sin(angle)},
+        mix(src.rx,s.r*.63,u),mix(src.ry,s.r*.38,u),(1-join)*(j? .065:.84),u*(angle+Math.PI/2));
     }
-    c.restore();
-  });
-  c.rotate(elapsed*.53);const r=.52;
-  disc(c,0,0,r,'#faf9ef');
-  c.beginPath();c.arc(0,0,r,-Math.PI/2,Math.PI/2);c.arc(0,r/2,r/2,Math.PI/2,-Math.PI/2);c.arc(0,-r/2,r/2,Math.PI/2,-Math.PI/2,true);c.fillStyle='#15121c';c.fill();
-  disc(c,0,-r/2,r*.14,'#15121c');disc(c,0,r/2,r*.14,'#faf9ef');
-  c.restore();
+  }
+  c.translate(s.x,s.y);c.rotate(rotation);c.globalAlpha*=reveal*.84;
+  const radius=s.r*(.94+.06*join);
+  c.drawImage(symbol,-radius,-radius,2*radius,2*radius);c.restore();
 }

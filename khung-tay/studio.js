@@ -1,5 +1,6 @@
-import {TIPS,clamp,dist,describe,identify,cinemaPose,stackedFists,record,circle,voiceWords} from './gestures.js';
-import {observations,prism,poster,Aura,bagua} from './effects.js';
+import {PulseMic} from './microphone.js';
+import {TIPS,clamp,dist,describe,identify,cinemaPose,stackedFists,record,circle,heldCircle,voiceWords} from './gestures.js?v=ink2';
+import {observations,prism,poster,Ink,inkSource,taiji,sealDuration} from './effects.js?v=ink2';
 
 const $=id=>document.getElementById(id);
 const view=$('view'),video=$('video'),canvas=$('canvas'),ctx=canvas.getContext('2d');
@@ -8,15 +9,15 @@ const speak=window.SpeechRecognition||window.webkitSpeechRecognition;
 const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304';
 const modelBase='https://storage.googleapis.com/mediapipe-models';
 const hints={
-  prism:'Giữ hai tay cách nhau và cử động các ngón để kéo, nghiêng và xoay khối màu. Tạo hai chữ L đối diện để trở về khung trắng đen.',
-  cinema:'Nhìn vào camera, giơ hai bàn tay xòe ở hai bên đầu, lòng bàn tay hướng về phía camera. Giữ một nhịp để hiện chữ.',
-  ritual:'Bật lệnh giọng nói. Chồng hai nắm đấm chạm nhau trước ngực, giữ nguyên rồi nói “ying”, tiếp theo là “yang”. Tách tay và vẽ một vòng tròn lớn bằng nắm đấm đang sáng hoặc đầu ngón trỏ. Bạn cũng có thể bấm nút Ying và Yang rồi chồng tay trong 6 giây.'
+  prism:'Xòe hai tay và xoay cổ tay. Năm cạnh nối từng cặp ngón cùng tên, từ ngón cái đến ngón út. Một mặt kính đảo sáng tối của hình camera.',
+  cinema:'Xòe hai tay hai bên đầu, lòng bàn tay hướng về camera. Giữ khoảng 1 giây để cả khung hình chuyển sang Absolute Cinema.',
+  ritual:'Bật mic, chồng hai nắm đấm trước ngực rồi nói hai tiếng ngắn, ngắt nhẹ ở giữa. Tiếng đầu gọi mực đen ở tay dưới, tiếng sau gọi mực trắng ở tay trên. Tách hai tay vẽ hai nửa vòng, hoặc khum hai bàn tay thành chữ O để mực nhập thành vòng thái cực.'
 };
 let selected='prism',mode='idle',generation=0,stream,modelsPromise,faceDetector;
 let w=900,h=600,previousVideo=-1,lastInfer=-Infinity,lastFace=-Infinity,face=null;
 let hands=[],slots=[],stack=null,lastStack=-Infinity,openSince=null,lastOpen=-Infinity,cinema=false;
-let charges=new Map(),pending=new Map(),paths=[[],[]],seal=null,aura=new Aura();
-let voice=null,listening=false,restartTimer=0,voiceRun=0;
+let charges=new Map(),pending=new Map(),paths=[[],[]],seal=null,ink=new Ink(),circleSince=null;
+let pulseMic=null,voice=null,listening=false,restartTimer=0,voiceRun=0;
 let previewTime=performance.now();
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const put=(el,value)=>{if(el.textContent!==value)el.textContent=value};
@@ -24,6 +25,7 @@ function sound(message){$('soundStatus').hidden=!message;put($('soundStatus'),me
 function choose(value){
   selected=value;previewTime=performance.now();
   document.querySelectorAll('[data-guide]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.guide===value)));
+  $('voiceOptions').hidden=value!=='ritual';
   put($('hint'),hints[value]);$('fallback').hidden=mode!=='live'||value!=='ritual';
 }
 document.querySelectorAll('[data-guide]').forEach(b=>b.onclick=()=>choose(b.dataset.guide));
@@ -42,38 +44,54 @@ new ResizeObserver(resize).observe($('stage'));
 video.addEventListener('resize',resize);
 
 function clearRitual(){
-  charges.clear();pending.clear();paths=[[],[]];seal=null;aura=new Aura();
+  charges.clear();pending.clear();paths=[[],[]];seal=null;ink=new Ink();circleSince=null;
 }
 function charge(kind,id){
+  if(charges.get(kind)===id)return;
   charges.set(kind,id);paths[id]=[];seal=null;
-  const hand=hands.find(h=>h.id===id);
-  if(hand)aura.ignite(paintingPoint(hand),kind,clamp(hand.scale*.48,14,53),performance.now());
 }
-function requestPower(kind,button=false){
-  if(mode!=='live')return;
+function requestPower(kind){
+  if(mode!=='live'||seal)return;
   const now=performance.now();
-  if(stack && now-lastStack<(button?500:1100)) {
+  if(stack && now-lastStack<2400) {
     charge(kind,kind==='ying'?stack.bottom:stack.top);
-    sound(kind==='ying'?'Ying · tay dưới đã phát khí đen.':'Yang · tay trên đã phát khí trắng.');
-  } else if(button){pending.set(kind,now+6000);sound('Chồng hai nắm đấm trước ngực trong 6 giây để kích hoạt.')}
-  else sound('Đã nghe “'+kind+'”. Chồng hai nắm đấm trước ngực rồi đọc lại.');
+    sound(kind==='ying'?'Mực đen đã phủ tay dưới.':'Mực trắng đã phủ tay trên.');
+  } else {
+    pending.set(kind,now+6000);
+    sound('Đã nhận lệnh. Chồng hai nắm đấm trước ngực trong 6 giây.');
+  }
 }
-document.querySelectorAll('[data-word]').forEach(b=>b.onclick=()=>requestPower(b.dataset.word,true));
+document.querySelectorAll('[data-word]').forEach(b=>b.onclick=()=>requestPower(b.dataset.word));
 $('clear').onclick=()=>{clearRitual();sound('Đã xóa hiệu ứng âm dương.')};
 
 function stopVoice(message=''){
   listening=false;voiceRun++;clearTimeout(restartTimer);
+  pulseMic?.close();pulseMic=null;
   const old=voice;voice=null;
   if(old){old.onend=null;old.onresult=null;old.onerror=null;try{old.abort()}catch{}}
   mic.textContent='Bật lệnh giọng nói';mic.setAttribute('aria-pressed','false');sound(message);
 }
-function startVoice(){
-  if(!speak){choose('ritual');sound('Trình duyệt này chưa hỗ trợ nhận giọng nói. Dùng các nút Ying và Yang ở dưới.');return}
+function awaitingPulse(now){return mode==='live'&&!seal&&charges.size<2&&now-lastStack<1600}
+function nextPulse(){requestPower(charges.has('ying')?'yang':'ying')}
+async function startVoice(){
   const run=++voiceRun;listening=true;choose('ritual');
-  const rec=new speak();voice=rec;rec.lang='en-US';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=3;
+  mic.textContent='Hủy bật mic';sound('Chờ quyền dùng mic…');
+  if($('voiceMode').value==='pulse'){
+    const local=new PulseMic();pulseMic=local;
+    try{
+      await local.start((level,at)=>{
+        if(run===voiceRun&&local.gate.update(level,at,awaitingPulse(performance.now())))nextPulse();
+      });if(run!==voiceRun)return;
+      mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');
+      sound('Mic sẵn sàng. Chồng hai nắm đấm, nói hai tiếng rời nhau: “in”… “yang”, hoặc “âm”… “dương”.');
+    }catch{if(run===voiceRun)stopVoice('Chưa mở được mic. Kiểm tra quyền mic hoặc dùng hai nút bên dưới.')}
+    return;
+  }
+  if(!speak){stopVoice('Trình duyệt chưa hỗ trợ đọc từ. Chọn Hai nhịp giọng để dùng mic.');return}
+  const rec=new speak();voice=rec;rec.lang='vi-VN';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=5;
   let handled=new Map(),emptyEnds=0,started=0;
   const start=()=>{if(run!==voiceRun||!listening)return;handled.clear();try{rec.start()}catch{stopVoice('Chưa mở được mic. Hãy thử lại hoặc dùng nút Ying và Yang.')}};
-  rec.onstart=()=>{started=performance.now();mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');sound('Đang nghe “ying” và “yang”.')};
+  rec.onstart=()=>{started=performance.now();mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');sound('Đang nghe tiếng Việt. Đọc “đen” hoặc “trắng”, “âm” hoặc “dương”.')};
   rec.onresult=event=>{
     if(run!==voiceRun)return;
     for(let i=event.resultIndex;i<event.results.length;i++){
@@ -96,6 +114,7 @@ function startVoice(){
   };
   mic.textContent='Hủy bật mic';sound('Chờ quyền dùng mic…');start();
 }
+$('voiceMode').onchange=()=>{if(listening){stopVoice();startVoice()}};
 mic.onclick=()=>listening?stopVoice('Mic đã tắt.'):startVoice();
 
 function reset(message){
@@ -139,20 +158,43 @@ window.addEventListener('pagehide',()=>reset('Camera đã tắt.'));
 function paintingPoint(hand){
   return hand.fingers[0]&&!hand.fingers[2]?hand.points[8]:hand.center;
 }
+function inkSources(){
+  return Array.from(charges).flatMap(([kind,id])=>{
+    const hand=hands.find(h=>h.id===id);return hand?[inkSource(hand,kind)]:[];
+  });
+}
+function finishCircle(found,now){
+  const origins=inkSources();
+  seal={...found,r:clamp(found.r,36,260),at:now,origins};
+  paths=[[],[]];circleSince=null;
+}
 function checkCircle(now){
-  if(seal&&now-seal.at<5000)return;
-  let found;
-  for(const path of paths) {found=circle(path,600);if(found)break}
-  // If the two charged hands each traced an arc, stitch matching endpoints.
+  if(seal)return;
+  const held=charges.size===2?heldCircle(hands):null;
+  if(held){
+    circleSince??=now;
+    if(now-circleSince>=320){finishCircle(held,now);return}
+  }else circleSince=null;
   const [a,b]=paths;
-  if(!found&&charges.size===2&&Math.min(a.length,b.length)>=8&&Math.abs(a.at(-1).t-b.at(-1).t)<450){
-    for(const arc of [b,[...b].reverse()]){
-      if(dist(a.at(-1),arc[0])>42||dist(a[0],arc.at(-1))>42)continue;
-      const pts=[...a,...arc].map((p,i)=>({...p,t:i*45}));
-      found=circle(pts,600);if(found)break;
+  let found;
+  if(charges.size===2&&Math.min(a.length,b.length)>=6&&Math.abs(a.at(-1).t-b.at(-1).t)<550){
+    // Opposite arcs can start together or at opposite sides of the circle.
+    // Trim the initial approach to the top/bottom before joining the two arcs.
+    for(let i=0;i<=Math.min(30,a.length-6)&&!found;i+=2){
+      for(let j=0;j<=Math.min(30,b.length-6)&&!found;j+=2){
+        if(Math.abs(a[i].t-b[j].t)>650)continue;
+        for(const reverse of [true,false]){
+          const first=reverse?b.at(-1):b[j],last=reverse?b[j]:b.at(-1);
+          if(dist(a.at(-1),first)>62||dist(a[i],last)>62)continue;
+          const right=b.slice(j);if(reverse)right.reverse();
+          const pts=[...a.slice(i),...right].map((p,k)=>({...p,t:k*55}));
+          found=circle(pts,600,false);if(found)break;
+        }
+      }
     }
   }
-  if(found){seal={...found,r:clamp(found.r,48,220),at:now};paths=[[],[]]}
+  if(!found)for(const path of paths){found=circle(path,600);if(found)break}
+  if(found)finishCircle(found,now);
 }
 function processHands(now){
   if(faceDetector&&now-lastFace>320){
@@ -165,8 +207,9 @@ function processHands(now){
   const result=detector.detectForVideo(video,now);
   hands=identify(result.landmarks.map((points,i)=>describe(points.map(p=>({x:(1-p.x)*w,y:p.y*h,z:p.z*w})),result.handedness?.[i]?.[0]?.categoryName)),slots,now);
   const pose=cinemaPose(hands,w,h,face);
-  if(pose){openSince??=now;lastOpen=now}else openSince=null;
-  cinema=(pose&&now-openSince>280)||(cinema&&now-lastOpen<210);
+  if(pose){if(now-lastOpen>650)openSince=null;openSince??=now;lastOpen=now}
+  else if(now-lastOpen>150)openSince=null;
+  cinema=(pose&&openSince!==null&&now-openSince>=1000)||(cinema&&now-lastOpen<210);
   video.classList.toggle('poster',cinema);
   const pair=stackedFists(hands,w,h,face);
   if(pair){stack=pair;lastStack=now}
@@ -174,46 +217,42 @@ function processHands(now){
     if(now>until){pending.delete(kind);sound('Hết thời gian chờ. Bấm lại rồi chồng hai nắm đấm.')}
     else if(pair){pending.delete(kind);requestPower(kind)}
   }
-  if(!pair&&!cinema){
+  if(!cinema&&!seal&&(!pair||charges.size===2)){
     for(const hand of hands){
       if([...charges.values()].includes(hand.id)||(hand.fingers[0]&&!hand.fingers[1]&&!hand.fingers[2]))record(paths[hand.id],paintingPoint(hand),now,600);
       else paths[hand.id].length=0;
     }
     checkCircle(now);
   }else paths=[[],[]];
-  if(seal&&now-seal.at>5000)seal=null;
+  if(seal&&now-seal.at>=sealDuration){clearRitual();sound(listening?'Mic sẵn sàng cho lượt tiếp theo.':'')}
   if(!hands.length&&slots.length&&slots.every(s=>!s||now-s.at>2600)&&!seal&&charges.size)clearRitual();
   put(counter,(hands.length*5)+' / 10 đầu ngón');
-  const message=cinema?'Absolute Cinema':seal?'Bát quái đã xuất hiện.':pair?'Hai nắm đấm đã chạm. Đọc “ying” hoặc “yang”.':charges.size?'Vẽ một vòng tròn để gọi bát quái.':hands.length===2?'Di chuyển các ngón để điều khiển khung hình.':hands.length===1?'Đã thấy một tay. Giơ thêm tay còn lại.':'Đưa hai tay vào khung hình.';
+  let message='Đưa hai tay vào khung hình.';
+  if(cinema)message='Absolute Cinema';
+  else if(seal)message='Hai vệt mực nhập thành vòng thái cực.';
+  else if(pair){
+    if(charges.size===2)message='Tách hai tay và vẽ vòng tròn.';
+    else if(charges.size===1)message='Đã nhận một màu. Nói tiếng tiếp theo.';
+    else message=listening?'Đã thấy hai nắm đấm. Nói tiếng đầu tiên.':'Đã thấy hai nắm đấm. Bật mic rồi nói hai tiếng ngắn.';
+  }else if(charges.size)message='Vẽ vòng tròn hoặc khum hai tay thành chữ O.';
+  else if(hands.length===2)message='Di chuyển các ngón để điều khiển khung hình.';
+  else if(hands.length===1)message='Đã thấy một tay. Giơ thêm tay còn lại.';
   put($('status'),message);
-}
-function classic(){
-  const points=hands.flatMap(hand=>[hand.points[4],hand.points[8]]);
-  const x=points.reduce((s,p)=>s+p.x,0)/4,y=points.reduce((s,p)=>s+p.y,0)/4;
-  points.sort((a,b)=>Math.atan2(a.y-y,a.x-x)-Math.atan2(b.y-y,b.x-x));
-  ctx.save();ctx.beginPath();points.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();
-  ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke();ctx.clip();
-  ctx.translate(w,0);ctx.scale(-1,1);
-  if('filter' in ctx){ctx.filter='grayscale(1)';ctx.drawImage(video,0,0,w,h)}
-  else{ctx.drawImage(video,0,0,w,h);ctx.globalCompositeOperation='saturation';ctx.fillStyle='#888';ctx.fillRect(0,0,w,h)}
-  ctx.restore();
 }
 function live(now){
   if(video.readyState<2)return;
   if(video.currentTime!==previousVideo&&now-lastInfer>=55){
     previousVideo=video.currentTime;lastInfer=now;processHands(now);
   }
+  if(pulseMic?.pulse(now,awaitingPulse(now)))nextPulse();
   if(cinema){poster(ctx,w,h);return}
   if(hands.length===2&&!charges.size&&!seal&&!hands.every(h=>h.fist)){
-    if(hands.every(h=>h.frame))classic();else prism(ctx,hands,now);
+    prism(ctx,hands,now,video,w,h);
   }
-  observations(ctx,hands);
-  const sources=[];
-  for(const [kind,id] of charges){
-    const hand=hands.find(h=>h.id===id);
-    if(hand)sources.push({kind,p:paintingPoint(hand),size:clamp(hand.scale*.48,14,53)});
-  }
-  aura.draw(ctx,sources,now);if(seal)bagua(ctx,seal,now);
+  const fade=seal?clamp(1-(now-seal.at)/620,0,1):1;
+  if(!charges.size&&!seal)observations(ctx,hands);
+  ink.draw(ctx,seal?[]:inkSources(),now,fade);
+  if(seal)taiji(ctx,seal,now);
 }
 
 function idle(now){
@@ -224,7 +263,7 @@ function idle(now){
   ctx.fillStyle=bloom;ctx.fillRect(0,0,w,h);
   ctx.fillStyle='#535b6b80';for(let x=12;x<w;x+=29)for(let y=12;y<h;y+=29)ctx.fillRect(x,y,1.35,1.35);
   if(selected==='cinema'){poster(ctx,w,h);return}
-  if(selected==='ritual'){bagua(ctx,{x:w/2,y:h*.5,r:Math.min(w,h)*.3,at:now-1000-(t%3000)},now);return}
+  if(selected==='ritual'){taiji(ctx,{x:w/2,y:h*.5,r:Math.min(w,h)*.36,at:now-1400-(t%2300)},now);return}
   const demo=[-1,1].map((side,i)=>{
     const center={x:w*(.5+side*.33),y:h*.53};
     const hand={center,scale:90,points:[]};
