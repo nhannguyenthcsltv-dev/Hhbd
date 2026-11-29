@@ -33,7 +33,8 @@ let motion=new InkMotion(),brushes=[],lastCircleScan=-Infinity,lastEnds=[],lastA
 function prepareInkTracking(){
   tracker.prepare(base,modelBase+'/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task');
 }
-let voice=null,listening=false,restartTimer=0,voiceRun=0;
+let voice=null,listening=false,restartTimer=0,startTimer=0,voiceRun=0;
+const localLanguages=new Set();
 let previewTime=performance.now();
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const put=(el,value)=>{if(el.textContent!==value)el.textContent=value};
@@ -41,7 +42,7 @@ function sound(message){$('soundStatus').hidden=!message;put($('soundStatus'),me
 function choose(value,automatic=false){
   if(mode==='live'&&value==='ritual')prepareInkTracking();
   if(value!==selected&&(selected==='domain'||value==='domain')){
-    if(!automatic){stopVoice();domain.reset()}
+    if(!automatic)domain.reset();
     clearRitual();jump.reset();cinema=false;openSince=null;lastOpen=-Infinity;video.classList.remove('poster');clips.stop();
   }
   $('domainCommands').hidden=mode!=='live'||value!=='domain';
@@ -88,9 +89,10 @@ document.querySelectorAll('[data-word]').forEach(b=>b.onclick=()=>requestPower(b
 $('clear').onclick=()=>{clearRitual();sound('Đã xóa hiệu ứng âm dương.')};
 
 function stopVoice(message=''){
-  listening=false;voiceRun++;clearTimeout(restartTimer);
+  listening=false;voiceRun++;clearTimeout(restartTimer);clearTimeout(startTimer);
+  $('localVoice').hidden=true;
   const old=voice;voice=null;
-  if(old){old.onend=null;old.onresult=null;old.onerror=null;try{old.abort()}catch{}}
+  if(old){old.onend=null;old.onresult=null;old.onerror=null;old.onstart=null;try{old.abort()}catch{}}
   mic.textContent='Bật lệnh giọng nói';mic.setAttribute('aria-pressed','false');sound(message);
 }
 const vocabulary=new Map();
@@ -138,6 +140,7 @@ class OpeningListener {
   }
 }
 function canCast(word,t){
+ if(mode!=='live')return false;
  const recent=k=>t-(domain.poses[k]??-Infinity)<3200;
  if(word==='ying'||word==='yang')return selected!=='domain'&&!!stack&&t-lastStack<2400;
  if(word==='domain')return domain.phase==='ready'&&recent('domain');
@@ -159,22 +162,47 @@ function poseGuide(now){
   box.hidden=mode!=='live'||(!key&&domain.phase!=='merge');
   if(!box.hidden)put(box,key?(ok?'✓ Đã nhận '+names[key]+'. ':'Đang chờ '+names[key]+'. ')+(ok?(listening?'Nói ':'Bật mic rồi nói ')+(key==='domain'?'“Domain Expansion Infinite Void”.':key==='join'?(domain.red?'“Blue”.':'“Red”.'):'“Hollow”.'):''):'✓ Đã dung hợp. Nói “Purple” để phóng cầu.');
 }
+const voiceErrors={
+  'not-allowed':'Trang chưa được dùng mic. Bấm biểu tượng cạnh địa chỉ web, cho phép Micrô rồi thử lại.',
+  'audio-capture':'Trình duyệt chưa thu được âm thanh. Kiểm tra mic đầu vào trong cài đặt âm thanh.',
+  'network':'Mất kết nối với dịch vụ nhận giọng của trình duyệt.',
+  'service-not-allowed':'Trình duyệt đã chặn dịch vụ nhận giọng.',
+  'language-not-supported':'Dịch vụ nhận giọng chưa hỗ trợ ngôn ngữ đang chọn.',
+  'aborted':'Trình duyệt đã ngắt mic. Bạn có thể bật lại.'
+};
 async function startVoice(){
-  const run=++voiceRun;listening=true;if(selected!=='domain')choose('ritual');
-  mic.textContent='Hủy bật mic';sound('Chờ quyền dùng mic…');
-  if(!speak){stopVoice('Trình duyệt chưa hỗ trợ đọc từ. Dùng nút lệnh bên dưới.');return}
-  const rec=new speak();voice=rec;rec.lang=$('voiceMode').value;rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=8;
-  const opening=new OpeningListener();
-  // Contextual phrases are optional. Keep the same matcher on older browsers.
-  if('phrases' in rec && typeof window.SpeechRecognitionPhrase==='function'){
-    const phrases=rec.lang==='vi-VN'?['lãnh địa vô lượng không xứ','đỏ','xanh','hợp','tím','âm','dương']:['Domain Expansion Infinite Void','Domain Expansion','Infinite Void','Red','Blue','Hollow','Purple','Hollow Purple','Yin','Yang'];
-    try{rec.phrases=phrases.map(p=>new window.SpeechRecognitionPhrase(p,5))}catch{}
+  const run=++voiceRun;
+  listening=true;
+  $('localVoice').hidden=true;
+  if(selected!=='domain'&&selected!=='ritual')choose('ritual');
+  mic.textContent='Hủy bật mic';sound('Đang mở mic. Hãy cho phép dùng mic nếu trình duyệt hỏi.');
+  if(!speak){stopVoice('Trình duyệt này chưa có nhận dạng giọng nói. Mở liên kết web trực tiếp trong Google Chrome.');return}
+  const lang=$('voiceMode').value;
+  let rec;
+  try{
+    rec=new speak();voice=rec;rec.lang=lang;rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=5;
+    if(localLanguages.has(lang)&&'processLocally' in rec)rec.processLocally=true;
+  }catch(e){stopVoice('Chưa khởi tạo được nhận giọng ('+e.name+'). Mở trang trực tiếp trong trình duyệt.');return}
+  const opening=new OpeningListener(),handled=new Set(),tentative=new Map();
+  let emptyEnds=0,started=0,networkRetries=0;
+  const active=()=>run===voiceRun&&listening&&voice===rec;
+  function start(){
+    if(!active())return;
+    handled.clear();tentative.clear();started=performance.now();
+    try{
+      clearTimeout(startTimer);
+      startTimer=setTimeout(()=>{if(active())stopVoice('Trình duyệt chưa phản hồi. Kiểm tra yêu cầu cấp quyền mic cạnh thanh địa chỉ rồi bật lại.')},30000);
+      rec.start();
+    }catch(e){stopVoice((e.name==='NotAllowedError'?voiceErrors['not-allowed']:'Trình duyệt chưa mở được mic ('+e.name+'). Hãy bật lại.'))}
   }
-  const handled=new Set(),tentative=new Map();let emptyEnds=0,started=0;
-  const start=()=>{if(run!==voiceRun||!listening)return;handled.clear();tentative.clear();try{rec.start()}catch{stopVoice('Chưa mở được mic. Hãy thử lại hoặc dùng nút lệnh bên dưới.')}};
-  rec.onstart=()=>{started=performance.now();mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');sound('Mic đang nghe. Giơ hai ngón để gọi Domain hoặc chồng nắm tay để gọi mực.')};
+  rec.onstart=()=>{
+    if(!active())return;
+    clearTimeout(startTimer);started=performance.now();mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');
+    sound(mode==='live'?'Mic đang nghe. Giơ tay rồi đọc lệnh.':'Mic đang nghe. Bật camera để điều khiển hiệu ứng.');
+  };
   rec.onresult=event=>{
-    if(run!==voiceRun)return;
+    if(!active())return;
+    networkRetries=0;
     for(let i=event.resultIndex;i<event.results.length;i++){
       const result=event.results[i];
       if(handled.has(i))continue;
@@ -205,20 +233,48 @@ async function startVoice(){
       sound('Đã nhận “'+match.text+'”.');
     }
   };
-  rec.onerror=e=>{
-    if(e.error==='phrases-not-supported'&&rec.phrases?.length){rec.phrases=[];return}
+  rec.onerror=async e=>{
+    if(!active())return;
+    clearTimeout(startTimer);
     if(e.error==='no-speech')return;
-    stopVoice(e.error==='not-allowed'?'Mic chưa được cấp quyền. Bạn có thể dùng nút lệnh bên dưới.':'Nhận giọng nói bị gián đoạn. Bật lại mic hoặc dùng nút lệnh bên dưới.');
+    if(e.error==='network'&&networkRetries++===0){
+      sound('Kết nối nhận giọng bị ngắt. Đang thử lại…');return;
+    }
+    const message=voiceErrors[e.error]||'Không mở được nhận giọng ('+e.error+'). Bấm bật mic để thử lại.';
+    const tryLocal=['network','service-not-allowed','language-not-supported'].includes(e.error)&&!rec.processLocally&&typeof speak.available==='function'&&'processLocally' in rec;
+    stopVoice(message);
+    const stopped=voiceRun;
+    if(tryLocal){
+      try{
+        const state=await speak.available({langs:[lang],processLocally:true});
+        if(stopped!==voiceRun||$('voiceMode').value!==lang)return;
+        if(state==='available'){localLanguages.add(lang);startVoice()}
+        else if((state==='downloadable'||state==='downloading')&&typeof speak.install==='function'){
+          $('localVoice').hidden=false;sound(message+' Có thể tải gói ngôn ngữ để dùng mic trên máy.');
+        }
+      }catch{/* The browser may restrict local language packs. */}
+    }
   };
   rec.onend=()=>{
-    if(run!==voiceRun||!listening)return;
+    if(!active())return;
+    clearTimeout(startTimer);
     emptyEnds=performance.now()-started<800?emptyEnds+1:0;
-    if(emptyEnds>2){stopVoice('Mic chưa sẵn sàng. Dùng nút lệnh bên dưới hoặc thử bật lại.');return}
-    restartTimer=setTimeout(start,320);
+    if(emptyEnds>2){stopVoice('Trình duyệt kết thúc nhận giọng ngay khi mở. Kiểm tra quyền mic rồi thử lại.');return}
+    restartTimer=setTimeout(start,networkRetries?650:300);
   };
-  mic.textContent='Hủy bật mic';sound('Chờ quyền dùng mic…');start();
+  start();
 }
-$('voiceMode').onchange=()=>{if(listening){stopVoice();startVoice()}};
+$('localVoice').onclick=async()=>{
+  const lang=$('voiceMode').value,run=++voiceRun;
+  $('localVoice').hidden=true;sound('Đang tải gói nhận giọng trên máy…');
+  try{
+    const installed=await speak.install({langs:[lang],processLocally:true});
+    if(run!==voiceRun)return;
+    if(!installed)throw Error();
+    localLanguages.add(lang);startVoice();
+  }catch{if(run===voiceRun)stopVoice('Chưa tải được gói nhận giọng. Kiểm tra kết nối rồi bật lại mic.')}
+};
+$('voiceMode').onchange=()=>{const resume=listening;stopVoice();if(resume)startVoice()};
 mic.onclick=()=>listening?stopVoice('Mic đã tắt.'):startVoice();
 
 function reset(message){
@@ -227,7 +283,7 @@ function reset(message){
   if(stream){for(const t of stream.getTracks()){t.onended=null;t.stop()}stream=null}
   video.srcObject=null;video.hidden=true;video.classList.remove('poster');
   hands=[];slots=[];stack=null;face=null;cinema=false;lastStack=lastOpen=lastFace=-Infinity;openSince=null;
-  camera.textContent='Bật camera';counter.hidden=true;mic.disabled=true;$('fallback').hidden=true;
+  camera.textContent='Bật camera';counter.hidden=true;$('fallback').hidden=true;
   put($('badge'),'Minh họa');put($('status'),message);resize();
 }
 async function models(){
@@ -253,9 +309,9 @@ async function start(){
     modelsPromise??=models().catch(e=>{modelsPromise=null;throw e});
     detector=await modelsPromise;if(run!==generation)return;
     mode='live';previousVideo=-1;lastInfer=-Infinity;video.hidden=false;camera.textContent='Tắt camera';
-    $('domainCommands').hidden=selected!=='domain';counter.hidden=false;mic.disabled=false;$('fallback').hidden=selected!=='ritual';
+    $('domainCommands').hidden=selected!=='domain';counter.hidden=false;$('fallback').hidden=selected!=='ritual';
     if(selected==='ritual')prepareInkTracking();
-    put($('badge'),'Trực tiếp');resize();
+    put($('badge'),'Trực tiếp');if(mic.getAttribute('aria-pressed')==='true')sound('Mic đang nghe. Giơ tay rồi đọc lệnh.');resize();
   }catch(e){
     if(run!==generation)return;
     reset(phase==='model'?'Chưa tải được bộ nhận diện. Kiểm tra kết nối rồi thử lại.':e.name==='NotAllowedError'?'Camera chưa được cấp quyền. Cho phép camera trong cài đặt trang rồi thử lại.':e.name==='NotFoundError'?'Thiết bị chưa có camera khả dụng.':'Chưa mở được camera. Mở trang bằng Chrome hoặc Safari và kiểm tra quyền camera.');
