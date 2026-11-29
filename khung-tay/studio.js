@@ -1,7 +1,7 @@
-import {Domain} from './domain.js?v=void4';
+import {Domain} from './domain.js?v=sign6';
 import {InkTracker} from './ink-tracker.js?v=flow1';
 import {InkMotion} from './ink-motion.js?v=flow1';
-import {Jump,holdMs,foreheadTouch,speedLines} from './teleport.js';
+import {Jump,holdMs,twoFingerSign,speedLines} from './teleport.js?v=sign6';
 import {GestureSounds} from './sounds.js?v=domain1';
 
 import {TIPS,clamp,dist,describe,identify,cinemaPose,stackedFists,record,circle,heldCircle} from './gestures.js?v=flow1';
@@ -18,11 +18,11 @@ const domain=new Domain(key=>clips.play(key));
 document.querySelectorAll('[data-spell]').forEach(b=>b.onclick=()=>domain.command(b.dataset.spell,performance.now()));
 let segmenter=null,lastSeenFace=-Infinity;
 const hints={
-  domain:'Bật camera và mic. Giơ hai ngón chéo rồi nói “Domain Expansion Infinite Void”. Đan tay, nói “Red” và “Blue”. Chụm ngón như chuẩn bị búng, nói “Hollow”, rồi “Purple”. Các nút bên dưới thay cho lời nói.', 
-  teleport:'Chụm ngón trỏ và ngón giữa của một tay, chạm nhẹ lên trán. Khi khung hình đứng lại, bạn có 2 giây để đổi chỗ. Hạ tay trước lần dịch chuyển tiếp theo.',
+  domain:'Bật camera và mic. Giơ hai ngón chéo thẳng đứng bên cạnh mặt rồi nói “Domain Expansion Infinite Void”. Đan tay, nói “Red” và “Blue”. Chụm ngón như chuẩn bị búng, nói “Hollow”, rồi “Purple”. Các nút bên dưới thay cho lời nói.', 
+  teleport:'Chụm ngón trỏ và ngón giữa của một tay, chạm nhẹ lên trán và giữ gần nửa giây. Khi khung hình đứng lại, bạn có 2 giây để đổi chỗ. Hạ tay trước lần dịch chuyển tiếp theo.',
   prism:'Xòe hai tay và xoay cổ tay. Năm cạnh nối từng cặp ngón cùng tên, từ ngón cái đến ngón út. Một mặt kính đảo sáng tối của hình camera.',
   cinema:'Xòe hai tay hai bên đầu, lòng bàn tay hướng về camera. Giữ khoảng 1 giây để cả khung hình chuyển sang Absolute Cinema.',
-  ritual:'Bật mic, chồng hai nắm đấm trước ngực rồi nói “Yin” để gọi mực đen ở tay dưới hoặc “Yang” để gọi mực trắng ở tay trên. Tách hai tay vẽ hai nửa vòng, hoặc khum hai bàn tay thành chữ O để mực nhập thành vòng thái cực.'
+  ritual:'Bật mic, chồng hai nắm đấm trước ngực rồi nói “Yin” hoặc “Black” để gọi mực đen ở tay dưới, “Yan” hoặc “White” để gọi mực trắng ở tay trên. Với mic tiếng Việt, đọc “đen” hoặc “trắng”. Tách hai tay vẽ hai nửa vòng, hoặc khum hai bàn tay thành chữ O để mực nhập thành vòng thái cực.'
 };
 let selected='prism',mode='idle',generation=0,stream,modelsPromise,faceDetector;
 let w=900,h=600,previousVideo=-1,lastInfer=-Infinity,lastFace=-Infinity,face=null;
@@ -99,7 +99,7 @@ const vocabulary=new Map();
 for(const [word,forms] of Object.entries({
  red:['red','read','redd','ret','do','mau do'],blue:['blue','blew','blu','blues','bloo','b lu','xanh','mau xanh'],
  hollow:['hollow','holo','hollo','hop','dung hop'],purple:['purple','purpl','purpel','pur ple','per pull','pur pull','purp','po pol','tim','mau tim'],
- ying:['yin','ying','in','am','den'],yang:['yang','young','duong','trang']
+ ying:['yin','ying','in','inn','yinn','yinh','inh','am','den','muc den','black'],yang:['yang','yan','yen','yeng','young','yanh','giang','duong','trang','muc trang','white']
 }))for(const form of forms)vocabulary.set(form,word);
 function normalizeSpeech(text){
  return text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/[^a-z]+/g,' ').trim();
@@ -112,17 +112,25 @@ function spellWords(text){
 }
 // Match every part in order, including when speech recognition closes a result mid-phrase.
 const openingParts=[
- ['domain','the main','do main','do men','do mein','do man'],
- ['expansion','expansions','expension','extension','expand shun','x pan son'],
+ ['domain','the main','do main','do men','do mein','do man','no man','the men','the man','no men','the many'],
+ ['expansion','expansions','expension','extension','expand shun','x pan son','attention','it pension'],
  ['infinite','infinity','in fin it','in fin nit','in fin it te','infinit'],
- ['void','voide','voyd','voice','avoid','voy','voi']
+ ['void','voide','voyd','voice','ford','avoid','voy','voi']
 ];
 const vietParts=[['lanh dia','mo lanh dia','banh truong lanh dia'],['vo luong khong xu','vo han']];
-const openings=[openingParts,vietParts].flatMap(parts=>parts.reduce((lines,options)=>lines.flatMap(line=>options.map(o=>(line+' '+o).trim())),['']));
-const completeOpening=new Set(openings),openingPrefixes=new Set();
-for(const phrase of openings){
- const tokens=phrase.split(' ');
- for(let i=1;i<tokens.length;i++)openingPrefixes.add(tokens.slice(0,i).join(' '));
+// Walk the phrase one part at a time without expanding all combinations.
+function openingStatus(phrase,parts,at=0){
+  let partial=false;
+  for(const option of parts[at]){
+    if(option===phrase){if(at===parts.length-1)return 'complete';partial=true}
+    else if(option.startsWith(phrase+' '))partial=true;
+    else if(at+1<parts.length&&phrase.startsWith(option+' ')){
+      const next=openingStatus(phrase.slice(option.length+1),parts,at+1);
+      if(next==='complete')return next;
+      if(next==='partial')partial=true;
+    }
+  }
+  return partial?'partial':'';
 }
 class OpeningListener {
   partial=[];until=0;
@@ -130,17 +138,21 @@ class OpeningListener {
     const heard=alternatives.map(normalizeSpeech).filter(Boolean);
     const joined=now<this.until?this.partial.flatMap(p=>heard.map(h=>p+' '+h)):[];
     const options=[...heard,...joined];
-    if(options.some(p=>completeOpening.has(p))){
-      if(final)this.partial=[];
-      return 'complete';
+    const prefixes=[];
+    for(const p of options){
+      const status=openingStatus(p,openingParts)||openingStatus(p,vietParts);
+      if(status==='partial')prefixes.push(p);
+      if(status==='complete'){
+        if(final)this.partial=[];
+        return 'complete';
+      }
     }
-    const prefixes=options.filter(p=>openingPrefixes.has(p));
     if(final){this.partial=[...new Set(prefixes)].sort((a,b)=>b.length-a.length).slice(0,10);this.until=now+5500}
     return prefixes.length?'partial':'';
   }
 }
 function canCast(word,t){
- if(mode!=='live')return false;
+ if(mode!=='live'||jump.shot)return false;
  const recent=k=>t-(domain.poses[k]??-Infinity)<3200;
  if(word==='ying'||word==='yang')return selected!=='domain'&&!!stack&&t-lastStack<2400;
  if(word==='domain')return domain.phase==='ready'&&recent('domain');
@@ -158,7 +170,7 @@ function poseGuide(now){
   const box=$('poseGuide');
   const key=domain.phase==='ready'?'domain':domain.phase==='open'?(!domain.red||!domain.blue?'join':'hollow'):null;
   const ok=key&&now-(domain.poses[key]??-Infinity)<450;
-  const names={domain:'hai ngón giơ sát nhau',join:'hai tay đan gần nhau',hollow:'tay chuẩn bị búng'};
+  const names={domain:'hai ngón giơ thẳng bên cạnh mặt',join:'hai tay đan gần nhau',hollow:'tay chuẩn bị búng'};
   box.hidden=mode!=='live'||(!key&&domain.phase!=='merge');
   if(!box.hidden)put(box,key?(ok?'✓ Đã nhận '+names[key]+'. ':'Đang chờ '+names[key]+'. ')+(ok?(listening?'Nói ':'Bật mic rồi nói ')+(key==='domain'?'“Domain Expansion Infinite Void”.':key==='join'?(domain.red?'“Blue”.':'“Red”.'):'“Hollow”.'):''):'✓ Đã dung hợp. Nói “Purple” để phóng cầu.');
 }
@@ -367,7 +379,7 @@ function checkCircle(now){
 function processHands(now,result,at){
   lastApplied=at;
   hands=identify(result.landmarks.map((points,i)=>describe(points.map(p=>({x:(1-p.x)*w,y:p.y*h,z:p.z*w})),result.handedness?.[i]?.[0]?.categoryName)),slots,at);
-  const needsFace=!charges.size||hands.some(h=>h.open||h.fingers[0]&&h.fingers[1]&&(!h.fingers[2]||!h.fingers[3]));
+  const needsFace=!charges.size||hands.some(h=>h.open||h.fingers[0]||h.fingers[1]);
   if(faceDetector&&needsFace&&now-lastFace>320){
     lastFace=now;
     try{
@@ -375,13 +387,18 @@ function processHands(now,result,at){
       if(f){lastSeenFace=now;face={x:(1-(f.originX+f.width/2)/video.videoWidth)*w,y:(f.originY+f.height/2)/video.videoHeight*h,w:f.width/video.videoWidth*w,h:f.height/video.videoHeight*h}}else if(now-lastSeenFace>800)face=null;
     }catch{face=null;faceDetector.close();faceDetector=null}
   }
-  domain.observe(hands,face,w,h,now);poseGuide(now);
+  const head=now-lastSeenFace<=650?face:null;
+  const signs=hands.map(hand=>twoFingerSign(hand,head,w));
+  const touchHand=hands[signs.indexOf('touch')];
+  const nearHead=!!touchHand||signs.includes('near');
+  domain.observe(hands,head,w,h,now,hands[signs.indexOf('domain')],nearHead);
+  poseGuide(now);
+  if(touchHand&&selected!=='domain'){const guide=$('poseGuide');guide.hidden=false;put(guide,'Đã thấy hai ngón ở trán. Giữ yên gần nửa giây để dịch chuyển.');}
   if(selected==='domain'){
     put(counter,(hands.length*5)+' / 10 đầu ngón');
     put($('status'),domain.phase==='ready'?'Giơ hai ngón chéo và nói “Domain Expansion Infinite Void”.':domain.phase==='open'?(!domain.red||!domain.blue?'Đan hai tay và gọi '+[!domain.red&&'Red',!domain.blue&&'Blue'].filter(Boolean).join(' và ')+'.':'Chụm tay để búng rồi nói “Hollow”.'):domain.phase==='merge'?'Nói “Purple” để phóng cầu.':'Hollow Purple');return;
   }
-  const touchHand=face&&hands.find(hand=>foreheadTouch([hand],face));
-  if(jump.trigger(Boolean(touchHand),now)){
+  if(jump.trigger(Boolean(touchHand),now,touchHand?.id)){
     jump.capture(video,segmenter,face,touchHand.center,w,h);
     cinema=false;openSince=null;lastOpen=-Infinity;video.classList.remove('poster');
     put($('badge'),'Dịch chuyển');put($('status'),'Khung hình đang dừng. Đổi chỗ ngay!');
@@ -418,7 +435,7 @@ function processHands(now,result,at){
   else if(pair){
     if(charges.size===2)message='Tách hai tay và vẽ vòng tròn.';
     else if(charges.size===1)message='Đã nhận một màu. Gọi tên màu còn lại.';
-    else message=listening?'Đã thấy hai nắm đấm. Nói “Yin” hoặc “Yang”.':'Đã thấy hai nắm đấm. Bật mic rồi nói “Yin” hoặc “Yang”.';
+    else message=listening?'Đã thấy hai nắm đấm. Nói “Yin” / “Yan”, “Black” / “White” hoặc “đen” / “trắng”.':'Đã thấy hai nắm đấm. Bật mic rồi nói “Yin” / “Yan”, “Black” / “White” hoặc “đen” / “trắng”.';
   }else if(charges.size)message='Vẽ vòng tròn hoặc khum hai tay thành chữ O.';
   else if(hands.length===2)message='Di chuyển các ngón để điều khiển khung hình.';
   else if(hands.length===1)message='Đã thấy một tay. Giơ thêm tay còn lại.';

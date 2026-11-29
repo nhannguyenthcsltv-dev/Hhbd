@@ -2,17 +2,24 @@ import {clamp, dist} from './gestures.js?v=jump1';
 
 export const holdMs=2000;
 
-// Check the two fingertips against the upper face, in the same mirrored
-// coordinates as the hand tracker. Works with either hand and a tilted wrist.
-export function foreheadTouch(hands,face){
-  if(!face)return false;
-  return hands.some(hand=>{
-    const p=hand.points, index=p[8],middle=p[12];
-    if(!hand.fingers[0]||!hand.fingers[1]||(hand.fingers[2]&&hand.fingers[3]))return false;
-    if(dist(index,middle)>hand.scale*.60)return false;
-    const x=(index.x+middle.x)/2,y=(index.y+middle.y)/2;
-    return Math.abs(x-face.x)<face.w*.64 && y>face.y-face.h*.89 && y<face.y-face.h*.10;
-  });
+// Both signs use the index and middle fingers. Reserve the face and a margin
+// around it for forehead contact so a hand crossing the boundary cannot cast Domain.
+export function twoFingerSign(hand,face,w){
+  const {points:p,scale:s,fingers:f}=hand;
+  const i=p[8],m=p[12];
+  if(!(f[0]||f[1])||f[2]||f[3]||dist(i,m)>s*.88)return null;
+  const x=(i.x+m.x)/2,y=(i.y+m.y)/2;
+  if(face){
+    const dx=Math.abs(x-face.x)/face.w,dy=(y-face.y)/face.h;
+    if(dx<.74&&dy>-.98&&dy<.66){
+      const onForehead=tip=>Math.abs(tip.x-face.x)<face.w*.53&&
+        tip.y>face.y-face.h*.77&&tip.y<face.y-face.h*.10;
+      return f[0]&&f[1]&&dist(i,m)<=s*.5&&onForehead(i)&&onForehead(m)?'touch':'near';
+    }
+  }else if(Math.abs(x-w*.5)<w*.22)return 'near';
+  const baseX=(p[5].x+p[9].x)/2,baseY=(p[5].y+p[9].y)/2;
+  const rise=baseY-y;
+  return rise>s*.38&&rise>Math.abs(x-baseX)*.9?'domain':null;
 }
 
 export function speedLines(ctx,x,y,width,height,age){
@@ -161,11 +168,12 @@ export class Jump {
       this.history.set(frame.data.subarray(i*4,i*4+4),i*4);this.seen[i]=now;
     }
   }
-  trigger(touch,now){
+  trigger(touch,now,id){
     if(touch){
-      if(now-this.lastTouch>650)this.heldAt=null;
+      if(now-this.lastTouch>280||id!==this.touchId)this.heldAt=null;
+      this.touchId=id;
       this.lastTouch=now;this.heldAt??=now;
-      if(!this.latched&&now-this.heldAt>=180){this.latched=true;return true}
+      if(!this.latched&&now-this.heldAt>=420){this.latched=true;return true}
     }else{
       this.heldAt=null;
       if(now-this.lastTouch>=350)this.latched=false;

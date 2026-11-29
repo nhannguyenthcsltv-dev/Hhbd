@@ -97,12 +97,19 @@ function damage(video){
 }
 export class Domain{
   constructor(play){this.play=play;this.reset()}
-  reset(){this.breakage?.layer.remove();this.breakage=null;this.phase='ready';this.fireQueued=false;this.red=this.blue=false;this.poses={};this.tip=null;this.lastMask=-Infinity;this.hasMask=false}
-  observe(hands,face,w,h,t){
+  reset(){this.breakage?.layer.remove();this.breakage=null;this.phase='ready';this.fireQueued=false;this.red=this.blue=false;this.signId=null;this.poses={};this.tip=null;this.lastMask=-Infinity;this.hasMask=false}
+  observe(hands,face,w,h,t,domainHand,nearHead){
     this.body=face?{x:face.x/w,y:limit((face.y+face.h*.7)/h)}:{x:.5,y:.55};
+    if(domainHand&&!nearHead){
+      if(this.signId!==domainHand.id||t-this.signAt>280)this.signSince=t;
+      this.signId=domainHand.id;this.signAt=t;
+      if(t-this.signSince>=240)this.poses.domain=t;
+    }else{
+      this.signId=null;
+      if(nearHead)delete this.poses.domain;
+    }
     for(const hand of hands){
       const {points:p,scale:s,fingers:f}=hand;
-      if((f[0]||f[1])&&Math.min(p[8].y,p[12].y)<p[9].y-s*.24&&distance(p[8],p[12])<s*.88&&(!f[2]&&!f[3]))this.poses.domain=t;
       if(!hand.open&&(distance(p[4],p[12])<s*.78||distance(p[4],p[8])<s*.62||hand.frame)){
         this.poses.hollow=t;const tip=f[0]?p[8]:p[12];const dest={x:tip.x/w,y:tip.y/h};this.tip=this.tip?blend(this.tip,dest,.65):dest;
       }
