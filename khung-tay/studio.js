@@ -1,4 +1,4 @@
-import {Domain} from './domain.js?v=3';
+import {Domain} from './domain.js?v=void4';
 import {InkTracker} from './ink-tracker.js?v=flow1';
 import {InkMotion} from './ink-motion.js?v=flow1';
 import {Jump,holdMs,foreheadTouch,speedLines} from './teleport.js';
@@ -18,7 +18,7 @@ const domain=new Domain(key=>clips.play(key));
 document.querySelectorAll('[data-spell]').forEach(b=>b.onclick=()=>domain.command(b.dataset.spell,performance.now()));
 let segmenter=null,lastSeenFace=-Infinity;
 const hints={
-  domain:'Bật camera và mic. Giơ hai ngón chéo rồi nói “Domain Expansion”. Đan tay, nói “Red” và “Blue”. Chụm ngón như chuẩn bị búng, nói “Hollow”, rồi “Purple”. Các nút bên dưới thay cho lời nói.', 
+  domain:'Bật camera và mic. Giơ hai ngón chéo rồi nói “Domain Expansion Infinite Void”. Đan tay, nói “Red” và “Blue”. Chụm ngón như chuẩn bị búng, nói “Hollow”, rồi “Purple”. Các nút bên dưới thay cho lời nói.', 
   teleport:'Chụm ngón trỏ và ngón giữa của một tay, chạm nhẹ lên trán. Khi khung hình đứng lại, bạn có 2 giây để đổi chỗ. Hạ tay trước lần dịch chuyển tiếp theo.',
   prism:'Xòe hai tay và xoay cổ tay. Năm cạnh nối từng cặp ngón cùng tên, từ ngón cái đến ngón út. Một mặt kính đảo sáng tối của hình camera.',
   cinema:'Xòe hai tay hai bên đầu, lòng bàn tay hướng về camera. Giữ khoảng 1 giây để cả khung hình chuyển sang Absolute Cinema.',
@@ -95,16 +95,47 @@ function stopVoice(message=''){
 }
 const vocabulary=new Map();
 for(const [word,forms] of Object.entries({
- domain:['domain expansion','domain expansions','the main expansion','domain expension','do main expansion','lanh dia','mo lanh dia','banh truong lanh dia'],
- red:['red','read','do','mau do'],blue:['blue','blew','xanh','mau xanh'],
- hollow:['hollow','holo','hollo','hop','dung hop'],purple:['purple','purpl','tim','mau tim'],
+ red:['red','read','redd','ret','do','mau do'],blue:['blue','blew','blu','blues','bloo','b lu','xanh','mau xanh'],
+ hollow:['hollow','holo','hollo','hop','dung hop'],purple:['purple','purpl','purpel','pur ple','per pull','pur pull','purp','po pol','tim','mau tim'],
  ying:['yin','ying','in','am','den'],yang:['yang','young','duong','trang']
 }))for(const form of forms)vocabulary.set(form,word);
+function normalizeSpeech(text){
+ return text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/[^a-z]+/g,' ').trim();
+}
 function spellWords(text){
- const phrase=text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d').replace(/[^a-z]+/g,' ').trim();
+ const phrase=normalizeSpeech(text);
  if(vocabulary.has(phrase))return [vocabulary.get(phrase)];
  for(const [form,word] of vocabulary)if(word==='hollow'&&phrase.startsWith(form+' ')&&vocabulary.get(phrase.slice(form.length+1))==='purple')return ['hollow','purple'];
  return [];
+}
+// Match every part in order, including when speech recognition closes a result mid-phrase.
+const openingParts=[
+ ['domain','the main','do main','do men','do mein','do man'],
+ ['expansion','expansions','expension','extension','expand shun','x pan son'],
+ ['infinite','infinity','in fin it','in fin nit','in fin it te','infinit'],
+ ['void','voide','voyd','voice','avoid','voy','voi']
+];
+const vietParts=[['lanh dia','mo lanh dia','banh truong lanh dia'],['vo luong khong xu','vo han']];
+const openings=[openingParts,vietParts].flatMap(parts=>parts.reduce((lines,options)=>lines.flatMap(line=>options.map(o=>(line+' '+o).trim())),['']));
+const completeOpening=new Set(openings),openingPrefixes=new Set();
+for(const phrase of openings){
+ const tokens=phrase.split(' ');
+ for(let i=1;i<tokens.length;i++)openingPrefixes.add(tokens.slice(0,i).join(' '));
+}
+class OpeningListener {
+  partial=[];until=0;
+  check(alternatives,now,final){
+    const heard=alternatives.map(normalizeSpeech).filter(Boolean);
+    const joined=now<this.until?this.partial.flatMap(p=>heard.map(h=>p+' '+h)):[];
+    const options=[...heard,...joined];
+    if(options.some(p=>completeOpening.has(p))){
+      if(final)this.partial=[];
+      return 'complete';
+    }
+    const prefixes=options.filter(p=>openingPrefixes.has(p));
+    if(final){this.partial=[...new Set(prefixes)].sort((a,b)=>b.length-a.length).slice(0,10);this.until=now+5500}
+    return prefixes.length?'partial':'';
+  }
 }
 function canCast(word,t){
  const recent=k=>t-(domain.poses[k]??-Infinity)<3200;
@@ -126,15 +157,21 @@ function poseGuide(now){
   const ok=key&&now-(domain.poses[key]??-Infinity)<450;
   const names={domain:'hai ngón giơ sát nhau',join:'hai tay đan gần nhau',hollow:'tay chuẩn bị búng'};
   box.hidden=mode!=='live'||(!key&&domain.phase!=='merge');
-  if(!box.hidden)put(box,key?(ok?'✓ Đã nhận '+names[key]+'. ':'Đang chờ '+names[key]+'. ')+(ok?(listening?'Nói ':'Bật mic rồi nói ')+(key==='domain'?'“Domain Expansion”.':key==='join'?(domain.red?'“Blue”.':'“Red”.'):'“Hollow”.'):''):'✓ Đã dung hợp. Nói “Purple” để phóng cầu.');
+  if(!box.hidden)put(box,key?(ok?'✓ Đã nhận '+names[key]+'. ':'Đang chờ '+names[key]+'. ')+(ok?(listening?'Nói ':'Bật mic rồi nói ')+(key==='domain'?'“Domain Expansion Infinite Void”.':key==='join'?(domain.red?'“Blue”.':'“Red”.'):'“Hollow”.'):''):'✓ Đã dung hợp. Nói “Purple” để phóng cầu.');
 }
 async function startVoice(){
   const run=++voiceRun;listening=true;if(selected!=='domain')choose('ritual');
   mic.textContent='Hủy bật mic';sound('Chờ quyền dùng mic…');
   if(!speak){stopVoice('Trình duyệt chưa hỗ trợ đọc từ. Dùng nút lệnh bên dưới.');return}
-  const rec=new speak();voice=rec;rec.lang=$('voiceMode').value;rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=5;
-  const handled=new Set();let emptyEnds=0,started=0;
-  const start=()=>{if(run!==voiceRun||!listening)return;handled.clear();try{rec.start()}catch{stopVoice('Chưa mở được mic. Hãy thử lại hoặc dùng nút lệnh bên dưới.')}};
+  const rec=new speak();voice=rec;rec.lang=$('voiceMode').value;rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=8;
+  const opening=new OpeningListener();
+  // Contextual phrases are optional. Keep the same matcher on older browsers.
+  if('phrases' in rec && typeof window.SpeechRecognitionPhrase==='function'){
+    const phrases=rec.lang==='vi-VN'?['lãnh địa vô lượng không xứ','đỏ','xanh','hợp','tím','âm','dương']:['Domain Expansion Infinite Void','Domain Expansion','Infinite Void','Red','Blue','Hollow','Purple','Hollow Purple','Yin','Yang'];
+    try{rec.phrases=phrases.map(p=>new window.SpeechRecognitionPhrase(p,5))}catch{}
+  }
+  const handled=new Set(),tentative=new Map();let emptyEnds=0,started=0;
+  const start=()=>{if(run!==voiceRun||!listening)return;handled.clear();tentative.clear();try{rec.start()}catch{stopVoice('Chưa mở được mic. Hãy thử lại hoặc dùng nút lệnh bên dưới.')}};
   rec.onstart=()=>{started=performance.now();mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');sound('Mic đang nghe. Giơ hai ngón để gọi Domain hoặc chồng nắm tay để gọi mực.')};
   rec.onresult=event=>{
     if(run!==voiceRun)return;
@@ -142,8 +179,25 @@ async function startVoice(){
       const result=event.results[i];
       if(handled.has(i))continue;
       const heard=result[0]?.transcript.trim()||'';
-      if(!result.isFinal){if(heard)sound('Đang nghe “'+heard+'”…');continue}
-      handled.add(i);const now=performance.now();
+      const now=performance.now();
+      const transcripts=Array.from(result,a=>a.transcript);
+      const openingMatch=domain.phase==='ready'?opening.check(transcripts,now,result.isFinal):'';
+      if(openingMatch==='complete'&&canCast('domain',now)){
+        handled.add(i);opening.partial=[];cast('domain',now);sound('Đã nhận “Domain Expansion Infinite Void”.');continue;
+      }
+      if(!result.isFinal){
+        const word=spellWords(heard)[0],last=tentative.get(i);
+        if(['red','blue','purple'].includes(word)&&canCast(word,now)){
+          if(last?.word===word&&now-last.since>=220){
+            handled.add(i);cast(word,now);sound('Đã nhận “'+heard+'”.');continue;
+          }
+          if(last?.word!==word)tentative.set(i,{word,since:now});
+        }else tentative.delete(i);
+        if(heard)sound('Đang nghe “'+heard+'”…');continue;
+      }
+      handled.add(i);
+      if(openingMatch==='partial'){sound('Mic nghe “'+heard+'”. Đọc tiếp phần còn lại của câu mở chiêu.');continue}
+      if(openingMatch==='complete'){sound('Đã nghe đủ câu mở chiêu. Giơ hai ngón rồi đọc lại.');continue}
       const candidates=Array.from(result,a=>({words:spellWords(a.transcript),text:a.transcript.trim()}));
       const match=candidates.find(a=>a.words.length&&canCast(a.words[0],now));
       if(!match){sound('Mic nghe “'+heard+'”. '+(candidates.some(a=>a.words.length)?'Kiểm tra dáng tay và bước hiện tại.':'Hãy đọc riêng tên chiêu.'));continue}
@@ -152,6 +206,7 @@ async function startVoice(){
     }
   };
   rec.onerror=e=>{
+    if(e.error==='phrases-not-supported'&&rec.phrases?.length){rec.phrases=[];return}
     if(e.error==='no-speech')return;
     stopVoice(e.error==='not-allowed'?'Mic chưa được cấp quyền. Bạn có thể dùng nút lệnh bên dưới.':'Nhận giọng nói bị gián đoạn. Bật lại mic hoặc dùng nút lệnh bên dưới.');
   };
@@ -267,7 +322,7 @@ function processHands(now,result,at){
   domain.observe(hands,face,w,h,now);poseGuide(now);
   if(selected==='domain'){
     put(counter,(hands.length*5)+' / 10 đầu ngón');
-    put($('status'),domain.phase==='ready'?'Giơ hai ngón chéo và nói “Domain Expansion”.':domain.phase==='open'?(!domain.red||!domain.blue?'Đan hai tay và gọi '+[!domain.red&&'Red',!domain.blue&&'Blue'].filter(Boolean).join(' và ')+'.':'Chụm tay để búng rồi nói “Hollow”.'):domain.phase==='merge'?'Nói “Purple” để phóng cầu.':'Hollow Purple');return;
+    put($('status'),domain.phase==='ready'?'Giơ hai ngón chéo và nói “Domain Expansion Infinite Void”.':domain.phase==='open'?(!domain.red||!domain.blue?'Đan hai tay và gọi '+[!domain.red&&'Red',!domain.blue&&'Blue'].filter(Boolean).join(' và ')+'.':'Chụm tay để búng rồi nói “Hollow”.'):domain.phase==='merge'?'Nói “Purple” để phóng cầu.':'Hollow Purple');return;
   }
   const touchHand=face&&hands.find(hand=>foreheadTouch([hand],face));
   if(jump.trigger(Boolean(touchHand),now)){

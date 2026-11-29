@@ -3,24 +3,37 @@ const mask=document.createElement('canvas'), sample=document.createElement('canv
 const limit=n=>Math.max(0,Math.min(1,n)), distance=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
 const blend=(a,b,p)=>({x:a.x+(b.x-a.x)*p,y:a.y+(b.y-a.y)*p});
 const colors={red:'255,28,64',blue:'35,103,255',purple:'174,53,255'};
+// Cache the small spiral geometry; each animation frame only rotates and paints it.
+function makeCoil(turns,width){
+  const ribbon=new Path2D(),rim=new Path2D(),inside=[];
+  for(let i=0;i<=72;i++){
+    const u=i/72,angle=u*turns*Math.PI*2,rad=.05+.95*u;
+    const x=rad*Math.cos(angle),y=rad*Math.sin(angle);
+    if(i===0){rim.moveTo(x,y);ribbon.moveTo(x,y)}
+    else{rim.lineTo(x,y);ribbon.lineTo(x,y)}
+    const inner=rad-width*(.12+.88*Math.sin(Math.PI*u));
+    inside.push([inner*Math.cos(angle),inner*Math.sin(angle)]);
+  }
+  for(let i=inside.length-1;i>=0;i--)ribbon.lineTo(...inside[i]);
+  ribbon.closePath();return {ribbon,rim};
+}
+const mainCoil=makeCoil(1.38,.045),smallCoil=makeCoil(1.85,.13);
 function orb(c,p,r,color,t){
   c.save();c.translate(p.x,p.y);
   const g=c.createRadialGradient(-r*.12,-r*.12,0,0,0,r*1.7);
   [[0,'255,249,255',1],[.18,color,1],[.43,color,.6],[.62,color,.17],[1,color,0]].forEach(([k,rgb,a])=>g.addColorStop(k,'rgba('+rgb+','+a+')'));
   c.fillStyle=g;c.fillRect(-2*r,-2*r,4*r,4*r);
   c.rotate(t*.0024);c.scale(r,r);
-  for(let arm=0;arm<5;arm++){
-    const outer=[],inner=[];c.rotate(2*Math.PI/5);
-    for(let i=0;i<=38;i++){
-      const u=i/38,a=4.3*u+.12*Math.sin(t*.002+arm+u*5),rad=.08+(.96+.06*Math.cos(arm))*u;
-      const width=.015+.17*Math.sin(Math.PI*u)**.8;
-      outer.push([rad*Math.cos(a),rad*Math.sin(a)]);
-      inner.push([(rad-width)*Math.cos(a-.1),(rad-width)*Math.sin(a-.1)]);
-    }
-    c.beginPath();for(const pt of outer)c.lineTo(...pt);for(let i=inner.length-1;i>=0;i--)c.lineTo(...inner[i]);
-    c.closePath();c.fillStyle='rgba('+color+',.96)';c.fill();
-    c.beginPath();for(const pt of outer)c.lineTo(...pt);c.lineWidth=.035;c.strokeStyle='#fff2fc';c.stroke();
-    c.beginPath();for(const pt of inner.slice(6,32))c.lineTo(...pt);c.lineWidth=.014;c.strokeStyle='#ffeafba3';c.stroke();
+  c.fillStyle='rgba('+color+',.83)';c.strokeStyle='rgba(255,240,255,.72)';c.lineWidth=.009;
+  for(let arm=0;arm<12;arm++){
+    c.rotate(Math.PI/6);c.fill(mainCoil.ribbon);c.stroke(mainCoil.rim);
+  }
+  for(let i=0;i<16;i++){
+    const ring=i<6?.38:.71,angle=i<6?i*Math.PI/3:(i-6)*Math.PI/5+.17;
+    c.save();c.translate(ring*Math.cos(angle),ring*Math.sin(angle));
+    const size=.105+.025*Math.sin(i*3);c.scale(size,size);
+    c.rotate(i*2.4+t*(i%2?.0037:-.0031));c.lineWidth=.064;
+    c.fill(smallCoil.ribbon);c.stroke(smallCoil.rim);c.restore();
   }
   c.restore();
 }
