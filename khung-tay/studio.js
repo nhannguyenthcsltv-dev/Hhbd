@@ -1,4 +1,4 @@
-import {Domain} from './domain.js';
+import {Domain} from './domain.js?v=2';
 import {InkTracker} from './ink-tracker.js?v=flow1';
 import {InkMotion} from './ink-motion.js?v=flow1';
 import {Jump,holdMs,foreheadTouch,speedLines} from './teleport.js';
@@ -38,15 +38,16 @@ let previewTime=performance.now();
 const reduced=matchMedia('(prefers-reduced-motion: reduce)');
 const put=(el,value)=>{if(el.textContent!==value)el.textContent=value};
 function sound(message){$('soundStatus').hidden=!message;put($('soundStatus'),message)}
-function choose(value){
+function choose(value,automatic=false){
   if(mode==='live'&&value==='ritual')prepareInkTracking();
   if(value!==selected&&(selected==='domain'||value==='domain')){
-    stopVoice();domain.reset();clearRitual();jump.reset();cinema=false;openSince=null;lastOpen=-Infinity;video.classList.remove('poster');clips.stop();
+    if(!automatic){stopVoice();domain.reset()}
+    clearRitual();jump.reset();cinema=false;openSince=null;lastOpen=-Infinity;video.classList.remove('poster');clips.stop();
   }
   $('domainCommands').hidden=mode!=='live'||value!=='domain';
   selected=value;previewTime=performance.now();
   document.querySelectorAll('[data-guide]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.guide===value)));
-  $('voiceOptions').hidden=value!=='ritual';
+  $('voiceOptions').hidden=value!=='ritual'&&value!=='domain';
   put($('hint'),hints[value]);$('fallback').hidden=mode!=='live'||value!=='ritual';
 }
 document.querySelectorAll('[data-guide]').forEach(b=>b.onclick=()=>choose(b.dataset.guide));
@@ -93,34 +94,63 @@ function stopVoice(message=''){
   if(old){old.onend=null;old.onresult=null;old.onerror=null;try{old.abort()}catch{}}
   mic.textContent='Bật lệnh giọng nói';mic.setAttribute('aria-pressed','false');sound(message);
 }
-function awaitingPulse(now){return mode==='live'&&!seal&&charges.size<2&&now-lastStack<1600}
-function nextPulse(){requestPower(charges.has('ying')?'yang':'ying')}
+function spellWords(text){
+  const words=text.toLowerCase().match(/\b(?:domain(?: expansion)?|đô men|đô mên|đô main|the main|expansion|red|read|bread|blue|blew|blu|hollow|hello|holo|purple|purpl|people)\b/g)||[];
+  return words.map(w=>/domain|main|men|mên|expansion/.test(w)?'domain':/^(red|read|bread)$/.test(w)?'red':/^bl/.test(w)?'blue':/^(hello|holo|hollow)$/.test(w)?'hollow':'purple');
+}
+function cast(word,t){
+  if(domain.phase==='ready'&&word==='domain'&&t-(domain.poses.domain??-Infinity)<2500){
+    if(selected!=='domain'){choose('domain',true);if(voice){stopVoice();startVoice()}}
+  }
+  if(selected==='domain')domain.command(word,t);
+}
+function nextSpell(t){
+  const fresh=k=>t-(domain.poses[k]??-Infinity)<650;
+  if(domain.phase==='ready')return fresh('domain')?'domain':null;
+  if(selected!=='domain')return null;
+  if(domain.phase==='open'){
+    if(!domain.red||!domain.blue)return fresh('join')?(domain.red?'blue':'red'):null;
+    return fresh('hollow')?'hollow':null;
+  }
+  return domain.phase==='merge'&&!domain.fireQueued&&t-domain.start>550?'purple':null;
+}
+function poseGuide(now){
+  const box=$('poseGuide');
+  const key=domain.phase==='ready'?'domain':domain.phase==='open'?(!domain.red||!domain.blue?'join':'hollow'):null;
+  const ok=key&&now-(domain.poses[key]??-Infinity)<450;
+  const names={domain:'hai ngón giơ sát nhau',join:'hai tay đan gần nhau',hollow:'tay chuẩn bị búng'};
+  box.hidden=mode!=='live'||(!key&&domain.phase!=='merge');
+  if(!box.hidden)put(box,key?(ok?'✓ Đã nhận '+names[key]+'. ':'Đang chờ '+names[key]+'. ')+(ok?(listening?'Nói ':'Bật mic rồi nói ')+(key==='domain'?'“Domain Expansion”.':key==='join'?(domain.red?'“Blue”.':'“Red”.'):'“Hollow”.'):''):'✓ Đã dung hợp. Nói “Purple” để phóng cầu.');
+}
+function awaitingPulse(now){return mode==='live'&&(!!nextSpell(now)||(selected!=='domain'&&!seal&&charges.size<2&&now-lastStack<1600))}
+function nextPulse(){const t=performance.now(),spell=nextSpell(t);if(spell){cast(spell,t);return}if(selected==='domain')return;requestPower(charges.has('ying')?'yang':'ying')}
 async function startVoice(){
-  const run=++voiceRun;listening=true;const isDomain=selected==='domain';if(!isDomain)choose('ritual');
+  const run=++voiceRun;listening=true;if(selected!=='domain')choose('ritual');
   mic.textContent='Hủy bật mic';sound('Chờ quyền dùng mic…');
-  if(!isDomain&&$('voiceMode').value==='pulse'){
+  if($('voiceMode').value==='pulse'){
     const local=new PulseMic();pulseMic=local;
     try{
       await local.start((level,at)=>{
         if(run===voiceRun&&local.gate.update(level,at,awaitingPulse(performance.now())))nextPulse();
       });if(run!==voiceRun)return;
       mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');
-      sound('Mic sẵn sàng. Chồng hai nắm đấm, nói hai tiếng rời nhau: “in”… “yang”, hoặc “âm”… “dương”.');
+      sound('Mic sẵn sàng. Giơ hai ngón và nói “Domain Expansion”, hoặc chồng hai nắm tay để gọi mực.');
     }catch{if(run===voiceRun)stopVoice('Chưa mở được mic. Kiểm tra quyền mic hoặc dùng hai nút bên dưới.')}
     return;
   }
   if(!speak){stopVoice('Trình duyệt chưa hỗ trợ đọc từ. Dùng nút lệnh bên dưới.');return}
-  const rec=new speak();voice=rec;rec.lang=isDomain?'en-US':'vi-VN';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=5;
+  const rec=new speak();voice=rec;rec.lang=selected==='domain'?'en-US':'vi-VN';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=5;
   let handled=new Map(),emptyEnds=0,started=0;
   const start=()=>{if(run!==voiceRun||!listening)return;handled.clear();try{rec.start()}catch{stopVoice('Chưa mở được mic. Hãy thử lại hoặc dùng nút lệnh bên dưới.')}};
-  rec.onstart=()=>{started=performance.now();mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');sound(isDomain?'Mic sẵn sàng nghe các lệnh Domain Expansion.':'Đang nghe tiếng Việt. Đọc “đen” hoặc “trắng”, “âm” hoặc “dương”.')};
+  rec.onstart=()=>{started=performance.now();mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');sound('Mic đang nghe. Giơ hai ngón để gọi Domain hoặc chồng nắm tay để gọi mực.')};
   rec.onresult=event=>{
     if(run!==voiceRun)return;
     for(let i=event.resultIndex;i<event.results.length;i++){
       const result=event.results[i];
-      const words=Array.from(result).map(a=>isDomain?(a.transcript.toLowerCase().match(/\b(domain expansion|red|blue|hollow|purple)\b/g)||[]).map(w=>w.replace('domain expansion','domain')):voiceWords(a.transcript)).find(w=>w.length)||[];
+      const words=Array.from(result).map(a=>spellWords(a.transcript)).find(w=>w.length)
+        ||Array.from(result).map(a=>voiceWords(a.transcript)).find(w=>w.length)||[];
       const seen=handled.get(i)||new Set();
-      for(const word of words)if(!seen.has(word)){seen.add(word);if(isDomain)domain.command(word,performance.now());else requestPower(word)}
+      for(const word of words)if(!seen.has(word)){seen.add(word);if(word==='ying'||word==='yang'){if(selected!=='domain')requestPower(word)}else cast(word,performance.now())}
       handled.set(i,seen);
     }
   };
@@ -140,7 +170,7 @@ $('voiceMode').onchange=()=>{if(listening){stopVoice();startVoice()}};
 mic.onclick=()=>listening?stopVoice('Mic đã tắt.'):startVoice();
 
 function reset(message){
-  domain.reset();$('domainCommands').hidden=true;
+  domain.reset();$('poseGuide').hidden=true;$('domainCommands').hidden=true;
   generation++;mode='idle';stopVoice();clearRitual();jump.reset();clips.stop();tracker.close();tracker.disabled=false;lastApplied=-Infinity;lastSeenFace=-Infinity;
   if(stream){for(const t of stream.getTracks()){t.onended=null;t.stop()}stream=null}
   video.srcObject=null;video.hidden=true;video.classList.remove('poster');
@@ -237,8 +267,9 @@ function processHands(now,result,at){
       if(f){lastSeenFace=now;face={x:(1-(f.originX+f.width/2)/video.videoWidth)*w,y:(f.originY+f.height/2)/video.videoHeight*h,w:f.width/video.videoWidth*w,h:f.height/video.videoHeight*h}}else if(now-lastSeenFace>800)face=null;
     }catch{face=null;faceDetector.close();faceDetector=null}
   }
+  domain.observe(hands,face,w,h,now);poseGuide(now);
   if(selected==='domain'){
-    domain.observe(hands,face,w,h,now);put(counter,(hands.length*5)+' / 10 đầu ngón');
+    put(counter,(hands.length*5)+' / 10 đầu ngón');
     put($('status'),domain.phase==='ready'?'Giơ hai ngón chéo và nói “Domain Expansion”.':domain.phase==='open'?(!domain.red||!domain.blue?'Đan hai tay và gọi '+[!domain.red&&'Red',!domain.blue&&'Blue'].filter(Boolean).join(' và ')+'.':'Chụm tay để búng rồi nói “Hollow”.'):domain.phase==='merge'?'Nói “Purple” để phóng cầu.':'Hollow Purple');return;
   }
   const touchHand=face&&hands.find(hand=>foreheadTouch([hand],face));
@@ -305,8 +336,8 @@ function live(now){
     else processHands(now,detector.detectForVideo(video,now),now);
   }
   if(jump.shot){jump.draw(ctx,w,h,now);return}
-  if(selected==='domain'){domain.draw(ctx,w,h,now,video,segmenter);return}
   if(pulseMic?.pulse(now,awaitingPulse(now)))nextPulse();
+  if(selected==='domain'){domain.draw(ctx,w,h,now,video,segmenter);return}
   if(cinema){poster(ctx,w,h);return}
   if(hands.length===2&&!charges.size&&!seal&&!hands.every(h=>h.fist)){
     prism(ctx,hands,now,video,w,h);

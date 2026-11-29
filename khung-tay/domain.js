@@ -37,20 +37,20 @@ function damage(){
 }
 export class Domain{
   constructor(play){this.play=play;this.reset()}
-  reset(){this.breakage?.layer.remove();this.breakage=null;this.phase='ready';this.red=this.blue=false;this.poses={};this.tip=null;this.lastMask=-Infinity;this.hasMask=false}
+  reset(){this.breakage?.layer.remove();this.breakage=null;this.phase='ready';this.fireQueued=false;this.red=this.blue=false;this.poses={};this.tip=null;this.lastMask=-Infinity;this.hasMask=false}
   observe(hands,face,w,h,t){
     this.body=face?{x:face.x/w,y:limit((face.y+face.h*.7)/h)}:{x:.5,y:.55};
     for(const hand of hands){
       const {points:p,scale:s,fingers:f}=hand;
-      if(f[0]&&p[8].y<p[5].y&&distance(p[8],p[12])<s*.63&&!f[2]&&!f[3])this.poses.domain=t;
+      if((f[0]||f[1])&&Math.min(p[8].y,p[12].y)<p[9].y-s*.24&&distance(p[8],p[12])<s*.88&&(!f[2]&&!f[3]))this.poses.domain=t;
       if(!hand.open&&(distance(p[4],p[12])<s*.78||distance(p[4],p[8])<s*.62||hand.frame)){
         this.poses.hollow=t;const tip=f[0]?p[8]:p[12];const dest={x:tip.x/w,y:tip.y/h};this.tip=this.tip?blend(this.tip,dest,.65):dest;
       }
     }
-    if(hands.length===2&&distance(hands[0].center,hands[1].center)<1.7*Math.max(...hands.map(a=>a.scale)))this.poses.join=t;
+    if(hands.length===2&&distance(hands[0].center,hands[1].center)<2.05*Math.max(...hands.map(a=>a.scale)))this.poses.join=t;
   }
   command(word,t){
-    const recent=k=>t-(this.poses[k]??-Infinity)<1800;
+    const recent=k=>t-(this.poses[k]??-Infinity)<2500;
     if(word==='domain'&&this.phase==='ready'&&recent('domain')){this.phase='open';this.opened=t;this.origin=this.body;this.play('domain')}
     else if(['red','blue'].includes(word)&&this.phase==='open'&&recent('join')){if(!this[word])this[word]=t}
     else if(word==='hollow'&&this.phase==='open'&&this.red&&this.blue&&recent('hollow')){this.phase='merge';this.start=t}
@@ -80,6 +80,24 @@ export class Domain{
     const left={x:w*.22,y:h*.48},right={x:w*.78,y:h*.48},size=Math.min(w,h)*.095;
     const tip=this.tip?{x:this.tip.x*w,y:this.tip.y*h}:o;
     const p=this.phase==='merge'?limit((t-this.start)/900):0,e=p*p*(3-2*p);
+    // Spill light across the camera while keeping both sources distinct.
+    const wash=(point,color,power,radius)=>{
+      if(power<=0)return;
+      const g=c.createRadialGradient(point.x,point.y,0,point.x,point.y,radius);
+      for(const [k,a] of [[0,.76],[.38,.53],[.78,.19],[1,0]])g.addColorStop(k,'rgba('+color+','+power*a+')');
+      c.fillStyle=g;c.fillRect(0,0,w,h);
+    };
+    c.save();c.globalCompositeOperation='screen';
+    if(this.phase==='fire'){
+      const f=limit((t-this.start)/470);
+      wash(blend(this.launch,{x:w/2,y:h/2},f),colors.purple,1,w*(.75+f));
+    }else{
+      for(const [key,pos] of [['red',right],['blue',left]])if(this[key]){
+        wash(blend(pos,tip,e),colors[key],limit((t-this[key])/360)*(1-e),Math.hypot(w*.52,h*.43));
+      }
+      wash(tip,colors.purple,e,w*.8);
+    }
+    c.restore();
     if(this.phase!=='fire'){
       for(const [key,pos] of [['red',right],['blue',left]])if(this[key]&&p<1)orb(c,blend(pos,tip,e),size*limit((t-this[key])/240)*(1-e*.8)+.01,colors[key],t);
       if(p>.55)orb(c,tip,size*(p-.55)/.45,colors.purple,t);
