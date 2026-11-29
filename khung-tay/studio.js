@@ -1,6 +1,8 @@
+import {Jump,holdMs,foreheadTouch,speedLines} from './teleport.js';
+import {GestureSounds} from './sounds.js';
 import {PulseMic} from './microphone.js';
 import {TIPS,clamp,dist,describe,identify,cinemaPose,stackedFists,record,circle,heldCircle,voiceWords} from './gestures.js?v=ink2';
-import {observations,prism,poster,Ink,inkSource,taiji,sealDuration} from './effects.js?v=ink2';
+import {observations,prism,poster,Ink,inkSource,taiji,sealDuration} from './effects.js?v=jump1';
 
 const $=id=>document.getElementById(id);
 const view=$('view'),video=$('video'),canvas=$('canvas'),ctx=canvas.getContext('2d');
@@ -8,7 +10,10 @@ const camera=$('camera'),mic=$('mic'),counter=$('counter');
 const speak=window.SpeechRecognition||window.webkitSpeechRecognition;
 const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304';
 const modelBase='https://storage.googleapis.com/mediapipe-models';
+const jump=new Jump(),clips=new GestureSounds();
+let segmenter=null,lastSeenFace=-Infinity;
 const hints={
+  teleport:'Chụm ngón trỏ và ngón giữa của một tay, chạm nhẹ lên trán. Khi khung hình đứng lại, bạn có 2 giây để đổi chỗ. Hạ tay trước lần dịch chuyển tiếp theo.',
   prism:'Xòe hai tay và xoay cổ tay. Năm cạnh nối từng cặp ngón cùng tên, từ ngón cái đến ngón út. Một mặt kính đảo sáng tối của hình camera.',
   cinema:'Xòe hai tay hai bên đầu, lòng bàn tay hướng về camera. Giữ khoảng 1 giây để cả khung hình chuyển sang Absolute Cinema.',
   ritual:'Bật mic, chồng hai nắm đấm trước ngực rồi nói hai tiếng ngắn, ngắt nhẹ ở giữa. Tiếng đầu gọi mực đen ở tay dưới, tiếng sau gọi mực trắng ở tay trên. Tách hai tay vẽ hai nửa vòng, hoặc khum hai bàn tay thành chữ O để mực nhập thành vòng thái cực.'
@@ -118,7 +123,7 @@ $('voiceMode').onchange=()=>{if(listening){stopVoice();startVoice()}};
 mic.onclick=()=>listening?stopVoice('Mic đã tắt.'):startVoice();
 
 function reset(message){
-  generation++;mode='idle';stopVoice();clearRitual();
+  generation++;mode='idle';stopVoice();clearRitual();jump.reset();clips.stop();lastSeenFace=-Infinity;
   if(stream){for(const t of stream.getTracks()){t.onended=null;t.stop()}stream=null}
   video.srcObject=null;video.hidden=true;video.classList.remove('poster');
   hands=[];slots=[];stack=null;face=null;cinema=false;lastStack=lastOpen=lastFace=-Infinity;openSince=null;
@@ -126,15 +131,17 @@ function reset(message){
   put($('badge'),'Minh họa');put($('status'),message);resize();
 }
 async function models(){
-  const {FilesetResolver,HandLandmarker,FaceDetector}=await import(base+'/vision_bundle.mjs');
+  const {FilesetResolver,HandLandmarker,FaceDetector,ImageSegmenter}=await import(base+'/vision_bundle.mjs');
   const files=await FilesetResolver.forVisionTasks(base+'/wasm');
   const detector=await HandLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:modelBase+'/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task'},runningMode:'VIDEO',numHands:2});
   // Face position anchors the poster and chest poses when a face is visible.
   FaceDetector.createFromOptions(files,{baseOptions:{modelAssetPath:modelBase+'/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite'},runningMode:'VIDEO'}).then(d=>{faceDetector=d}).catch(()=>{});
+  if(ImageSegmenter)ImageSegmenter.createFromOptions(files,{baseOptions:{modelAssetPath:modelBase+'/image_segmenter/selfie_segmenter/float16/1/selfie_segmenter.tflite'},runningMode:'IMAGE',outputCategoryMask:false,outputConfidenceMasks:true}).then(s=>{segmenter=s}).catch(()=>{});
   return detector;
 }
 let detector;
 async function start(){
+  clips.unlock();
   const run=++generation;mode='loading';camera.textContent='Hủy';put($('status'),'Hãy cho phép trang dùng camera.');let phase='camera';
   try{
     if(!navigator.mediaDevices?.getUserMedia)throw Error('unsupported');
@@ -201,15 +208,25 @@ function processHands(now){
     lastFace=now;
     try{
       const f=faceDetector.detectForVideo(video,now).detections[0]?.boundingBox;
-      face=f?{x:(1-(f.originX+f.width/2)/video.videoWidth)*w,y:(f.originY+f.height/2)/video.videoHeight*h,w:f.width/video.videoWidth*w,h:f.height/video.videoHeight*h}:null;
+      if(f){lastSeenFace=now;face={x:(1-(f.originX+f.width/2)/video.videoWidth)*w,y:(f.originY+f.height/2)/video.videoHeight*h,w:f.width/video.videoWidth*w,h:f.height/video.videoHeight*h}}else if(now-lastSeenFace>800)face=null;
     }catch{face=null;faceDetector.close();faceDetector=null}
   }
   const result=detector.detectForVideo(video,now);
   hands=identify(result.landmarks.map((points,i)=>describe(points.map(p=>({x:(1-p.x)*w,y:p.y*h,z:p.z*w})),result.handedness?.[i]?.[0]?.categoryName)),slots,now);
+  const touchHand=face&&hands.find(hand=>foreheadTouch([hand],face));
+  if(jump.trigger(Boolean(touchHand),now)){
+    jump.capture(video,segmenter,face,touchHand.center,w,h);
+    cinema=false;openSince=null;lastOpen=-Infinity;video.classList.remove('poster');
+    put($('badge'),'Dịch chuyển');put($('status'),'Khung hình đang dừng. Đổi chỗ ngay!');
+    return;
+  }
+  try{jump.sample(video,segmenter,now,!face&&!hands.length)}catch{segmenter?.close();segmenter=null}
   const pose=cinemaPose(hands,w,h,face);
   if(pose){if(now-lastOpen>650)openSince=null;openSince??=now;lastOpen=now}
   else if(now-lastOpen>150)openSince=null;
+  const wasCinema=cinema;
   cinema=(pose&&openSince!==null&&now-openSince>=1000)||(cinema&&now-lastOpen<210);
+  if(cinema&&!wasCinema)clips.play('cinema');
   video.classList.toggle('poster',cinema);
   const pair=stackedFists(hands,w,h,face);
   if(pair){stack=pair;lastStack=now}
@@ -240,10 +257,17 @@ function processHands(now){
   put($('status'),message);
 }
 function live(now){
+  if(jump.shot){
+    if(now-jump.shot.at<holdMs){jump.draw(ctx,w,h,now);return}
+    jump.shot=null;jump.lastTouch=now;clips.play('teleport');put($('badge'),'Trực tiếp');put($('status'),'Dịch chuyển hoàn tất.');
+    lastFace=-Infinity;face=null;hands=[];slots=[];paths=[[],[]];
+    return;
+  }
   if(video.readyState<2)return;
   if(video.currentTime!==previousVideo&&now-lastInfer>=55){
     previousVideo=video.currentTime;lastInfer=now;processHands(now);
   }
+  if(jump.shot){jump.draw(ctx,w,h,now);return}
   if(pulseMic?.pulse(now,awaitingPulse(now)))nextPulse();
   if(cinema){poster(ctx,w,h);return}
   if(hands.length===2&&!charges.size&&!seal&&!hands.every(h=>h.fist)){
@@ -262,6 +286,7 @@ function idle(now){
   bloom.addColorStop(0,selected==='cinema'?'#434349':'#212c48');bloom.addColorStop(1,'#090d16');
   ctx.fillStyle=bloom;ctx.fillRect(0,0,w,h);
   ctx.fillStyle='#535b6b80';for(let x=12;x<w;x+=29)for(let y=12;y<h;y+=29)ctx.fillRect(x,y,1.35,1.35);
+  if(selected==='teleport'){speedLines(ctx,w*.5,h*.5,w*.16,h*.8,t);return}
   if(selected==='cinema'){poster(ctx,w,h);return}
   if(selected==='ritual'){taiji(ctx,{x:w/2,y:h*.5,r:Math.min(w,h)*.36,at:now-1400-(t%2300)},now);return}
   const demo=[-1,1].map((side,i)=>{

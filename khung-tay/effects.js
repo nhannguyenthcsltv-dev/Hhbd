@@ -97,7 +97,7 @@ function brush(dark){
   let seed=2917;
   function rand(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
   const halo=c.createRadialGradient(90,90,2,90,90,88);
-  halo.addColorStop(0,'rgba('+tone+',.52)');halo.addColorStop(.64,'rgba('+tone+',.42)');halo.addColorStop(1,'rgba('+tone+',0)');
+  halo.addColorStop(0,'rgba('+tone+',.55)');halo.addColorStop(.64,'rgba('+tone+',.45)');halo.addColorStop(1,'rgba('+tone+',0)');
   c.fillStyle=halo;c.fillRect(0,0,180,180);
   c.lineCap='round';
   for(let i=0;i<930;i++){
@@ -121,7 +121,7 @@ export function inkSource(hand,kind){
 }
 
 export class Ink {
-  marks=[]; previous=new Map();
+  marks=[]; drops=[]; previous=new Map();
   draw(c,sources,now,opacity=1){
     const keys=new Set(sources.map(s=>s.kind));
     for(const kind of this.previous.keys())if(!keys.has(kind))this.previous.delete(kind);
@@ -135,16 +135,33 @@ export class Ink {
           const t=i/n,p=continuous?{x:mix(old.p.x,s.p.x,t),y:mix(old.p.y,s.p.y,t)}:s.p;
           this.marks.push({...s,p,at:now,angle:continuous&&moved>3?Math.atan2(s.p.y-old.p.y,s.p.x-old.p.x):-.25});
         }
-        this.previous.set(s.kind,{p:s.p,at:now});
+        const lastDrop=old?.dropAt??-Infinity;
+        let dropAt=lastDrop;
+        if(now-lastDrop>(moved>7?130:330)){
+          dropAt=now;
+          const angle=Math.random()*Math.PI*2, dx=Math.cos(angle),dy=Math.sin(angle);
+          this.drops.push({kind:s.kind,x:s.p.x+dx*s.rx*.68,y:s.p.y+dy*s.ry*.56,
+            vx:dx*(12+Math.random()*25),vy:-13+dy*19,r:.9+Math.random()*1.8,at:now,life:650+Math.random()*420});
+        }
+        this.previous.set(s.kind,{p:s.p,at:now,dropAt});
       }
     }
     this.marks=this.marks.filter(m=>now-m.at<1750).slice(-260);
     c.save();c.globalAlpha*=opacity;
     for(const m of this.marks){
       const age=(now-m.at)/1750,k=1-age;
-      stamp(c,m.kind,m.p,m.rx*(.50+.17*age),m.ry*.39,k*k*.38,m.angle);
+      stamp(c,m.kind,m.p,m.rx*(.50+.17*age),m.ry*.39,k*k*.42,m.angle);
     }
-    for(const s of sources)stamp(c,s.kind,s.p,s.rx,s.ry,.92);
+    this.drops=this.drops.filter(d=>now-d.at<d.life);
+    c.save();
+    for(const d of this.drops){
+      const age=(now-d.at)/1000;
+      c.globalAlpha=opacity*.82*(1-(now-d.at)/d.life);
+      c.fillStyle=d.kind==='ying'?'#100f13':'#faf8f0';
+      c.beginPath();c.ellipse(d.x+d.vx*age,d.y+d.vy*age+64*age*age,d.r,d.r*(1+age*.58),0,0,TAU);c.fill();
+    }
+    c.restore();
+    for(const s of sources)stamp(c,s.kind,s.p,s.rx,s.ry,.98);
     c.restore();
   }
 }
