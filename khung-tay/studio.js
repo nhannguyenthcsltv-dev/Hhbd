@@ -1,7 +1,8 @@
+import {Domain} from './domain.js';
 import {InkTracker} from './ink-tracker.js?v=flow1';
 import {InkMotion} from './ink-motion.js?v=flow1';
 import {Jump,holdMs,foreheadTouch,speedLines} from './teleport.js';
-import {GestureSounds} from './sounds.js';
+import {GestureSounds} from './sounds.js?v=domain1';
 import {PulseMic} from './microphone.js';
 import {TIPS,clamp,dist,describe,identify,cinemaPose,stackedFists,record,circle,heldCircle,voiceWords} from './gestures.js?v=flow1';
 import {observations,prism,poster,Ink,inkSource,taiji,sealDuration} from './effects.js?v=flow1';
@@ -13,8 +14,11 @@ const speak=window.SpeechRecognition||window.webkitSpeechRecognition;
 const base='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.22-rc.20250304';
 const modelBase='https://storage.googleapis.com/mediapipe-models';
 const jump=new Jump(),clips=new GestureSounds();
+const domain=new Domain(key=>clips.play(key));
+document.querySelectorAll('[data-spell]').forEach(b=>b.onclick=()=>domain.command(b.dataset.spell,performance.now()));
 let segmenter=null,lastSeenFace=-Infinity;
 const hints={
+  domain:'Bật camera và mic. Giơ hai ngón chéo rồi nói “Domain Expansion”. Đan tay, nói “Red” và “Blue”. Chụm ngón như chuẩn bị búng, nói “Hollow”, rồi “Purple”. Các nút bên dưới thay cho lời nói.', 
   teleport:'Chụm ngón trỏ và ngón giữa của một tay, chạm nhẹ lên trán. Khi khung hình đứng lại, bạn có 2 giây để đổi chỗ. Hạ tay trước lần dịch chuyển tiếp theo.',
   prism:'Xòe hai tay và xoay cổ tay. Năm cạnh nối từng cặp ngón cùng tên, từ ngón cái đến ngón út. Một mặt kính đảo sáng tối của hình camera.',
   cinema:'Xòe hai tay hai bên đầu, lòng bàn tay hướng về camera. Giữ khoảng 1 giây để cả khung hình chuyển sang Absolute Cinema.',
@@ -36,6 +40,10 @@ const put=(el,value)=>{if(el.textContent!==value)el.textContent=value};
 function sound(message){$('soundStatus').hidden=!message;put($('soundStatus'),message)}
 function choose(value){
   if(mode==='live'&&value==='ritual')prepareInkTracking();
+  if(value!==selected&&(selected==='domain'||value==='domain')){
+    stopVoice();domain.reset();clearRitual();jump.reset();cinema=false;openSince=null;lastOpen=-Infinity;video.classList.remove('poster');clips.stop();
+  }
+  $('domainCommands').hidden=mode!=='live'||value!=='domain';
   selected=value;previewTime=performance.now();
   document.querySelectorAll('[data-guide]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.guide===value)));
   $('voiceOptions').hidden=value!=='ritual';
@@ -88,9 +96,9 @@ function stopVoice(message=''){
 function awaitingPulse(now){return mode==='live'&&!seal&&charges.size<2&&now-lastStack<1600}
 function nextPulse(){requestPower(charges.has('ying')?'yang':'ying')}
 async function startVoice(){
-  const run=++voiceRun;listening=true;choose('ritual');
+  const run=++voiceRun;listening=true;const isDomain=selected==='domain';if(!isDomain)choose('ritual');
   mic.textContent='Hủy bật mic';sound('Chờ quyền dùng mic…');
-  if($('voiceMode').value==='pulse'){
+  if(!isDomain&&$('voiceMode').value==='pulse'){
     const local=new PulseMic();pulseMic=local;
     try{
       await local.start((level,at)=>{
@@ -101,29 +109,29 @@ async function startVoice(){
     }catch{if(run===voiceRun)stopVoice('Chưa mở được mic. Kiểm tra quyền mic hoặc dùng hai nút bên dưới.')}
     return;
   }
-  if(!speak){stopVoice('Trình duyệt chưa hỗ trợ đọc từ. Chọn Hai nhịp giọng để dùng mic.');return}
-  const rec=new speak();voice=rec;rec.lang='vi-VN';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=5;
+  if(!speak){stopVoice('Trình duyệt chưa hỗ trợ đọc từ. Dùng nút lệnh bên dưới.');return}
+  const rec=new speak();voice=rec;rec.lang=isDomain?'en-US':'vi-VN';rec.continuous=true;rec.interimResults=true;rec.maxAlternatives=5;
   let handled=new Map(),emptyEnds=0,started=0;
-  const start=()=>{if(run!==voiceRun||!listening)return;handled.clear();try{rec.start()}catch{stopVoice('Chưa mở được mic. Hãy thử lại hoặc dùng nút Ying và Yang.')}};
-  rec.onstart=()=>{started=performance.now();mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');sound('Đang nghe tiếng Việt. Đọc “đen” hoặc “trắng”, “âm” hoặc “dương”.')};
+  const start=()=>{if(run!==voiceRun||!listening)return;handled.clear();try{rec.start()}catch{stopVoice('Chưa mở được mic. Hãy thử lại hoặc dùng nút lệnh bên dưới.')}};
+  rec.onstart=()=>{started=performance.now();mic.textContent='Tắt mic';mic.setAttribute('aria-pressed','true');sound(isDomain?'Mic sẵn sàng nghe các lệnh Domain Expansion.':'Đang nghe tiếng Việt. Đọc “đen” hoặc “trắng”, “âm” hoặc “dương”.')};
   rec.onresult=event=>{
     if(run!==voiceRun)return;
     for(let i=event.resultIndex;i<event.results.length;i++){
       const result=event.results[i];
-      const words=Array.from(result).map(a=>voiceWords(a.transcript)).find(w=>w.length)||[];
+      const words=Array.from(result).map(a=>isDomain?(a.transcript.toLowerCase().match(/\b(domain expansion|red|blue|hollow|purple)\b/g)||[]).map(w=>w.replace('domain expansion','domain')):voiceWords(a.transcript)).find(w=>w.length)||[];
       const seen=handled.get(i)||new Set();
-      for(const word of words)if(!seen.has(word)){seen.add(word);requestPower(word)}
+      for(const word of words)if(!seen.has(word)){seen.add(word);if(isDomain)domain.command(word,performance.now());else requestPower(word)}
       handled.set(i,seen);
     }
   };
   rec.onerror=e=>{
     if(e.error==='no-speech')return;
-    stopVoice(e.error==='not-allowed'?'Mic chưa được cấp quyền. Bạn có thể dùng nút Ying và Yang.':'Nhận giọng nói bị gián đoạn. Bật lại mic hoặc dùng nút Ying và Yang.');
+    stopVoice(e.error==='not-allowed'?'Mic chưa được cấp quyền. Bạn có thể dùng nút lệnh bên dưới.':'Nhận giọng nói bị gián đoạn. Bật lại mic hoặc dùng nút lệnh bên dưới.');
   };
   rec.onend=()=>{
     if(run!==voiceRun||!listening)return;
     emptyEnds=performance.now()-started<800?emptyEnds+1:0;
-    if(emptyEnds>2){stopVoice('Mic chưa sẵn sàng. Dùng nút Ying và Yang hoặc thử bật lại.');return}
+    if(emptyEnds>2){stopVoice('Mic chưa sẵn sàng. Dùng nút lệnh bên dưới hoặc thử bật lại.');return}
     restartTimer=setTimeout(start,320);
   };
   mic.textContent='Hủy bật mic';sound('Chờ quyền dùng mic…');start();
@@ -132,6 +140,7 @@ $('voiceMode').onchange=()=>{if(listening){stopVoice();startVoice()}};
 mic.onclick=()=>listening?stopVoice('Mic đã tắt.'):startVoice();
 
 function reset(message){
+  domain.reset();$('domainCommands').hidden=true;
   generation++;mode='idle';stopVoice();clearRitual();jump.reset();clips.stop();tracker.close();tracker.disabled=false;lastApplied=-Infinity;lastSeenFace=-Infinity;
   if(stream){for(const t of stream.getTracks()){t.onended=null;t.stop()}stream=null}
   video.srcObject=null;video.hidden=true;video.classList.remove('poster');
@@ -162,7 +171,7 @@ async function start(){
     modelsPromise??=models().catch(e=>{modelsPromise=null;throw e});
     detector=await modelsPromise;if(run!==generation)return;
     mode='live';previousVideo=-1;lastInfer=-Infinity;video.hidden=false;camera.textContent='Tắt camera';
-    counter.hidden=false;mic.disabled=false;$('fallback').hidden=selected!=='ritual';
+    $('domainCommands').hidden=selected!=='domain';counter.hidden=false;mic.disabled=false;$('fallback').hidden=selected!=='ritual';
     if(selected==='ritual')prepareInkTracking();
     put($('badge'),'Trực tiếp');resize();
   }catch(e){
@@ -228,6 +237,10 @@ function processHands(now,result,at){
       if(f){lastSeenFace=now;face={x:(1-(f.originX+f.width/2)/video.videoWidth)*w,y:(f.originY+f.height/2)/video.videoHeight*h,w:f.width/video.videoWidth*w,h:f.height/video.videoHeight*h}}else if(now-lastSeenFace>800)face=null;
     }catch{face=null;faceDetector.close();faceDetector=null}
   }
+  if(selected==='domain'){
+    domain.observe(hands,face,w,h,now);put(counter,(hands.length*5)+' / 10 đầu ngón');
+    put($('status'),domain.phase==='ready'?'Giơ hai ngón chéo và nói “Domain Expansion”.':domain.phase==='open'?(!domain.red||!domain.blue?'Đan hai tay và gọi '+[!domain.red&&'Red',!domain.blue&&'Blue'].filter(Boolean).join(' và ')+'.':'Chụm tay để búng rồi nói “Hollow”.'):domain.phase==='merge'?'Nói “Purple” để phóng cầu.':'Hollow Purple');return;
+  }
   const touchHand=face&&hands.find(hand=>foreheadTouch([hand],face));
   if(jump.trigger(Boolean(touchHand),now)){
     jump.capture(video,segmenter,face,touchHand.center,w,h);
@@ -292,6 +305,7 @@ function live(now){
     else processHands(now,detector.detectForVideo(video,now),now);
   }
   if(jump.shot){jump.draw(ctx,w,h,now);return}
+  if(selected==='domain'){domain.draw(ctx,w,h,now,video,segmenter);return}
   if(pulseMic?.pulse(now,awaitingPulse(now)))nextPulse();
   if(cinema){poster(ctx,w,h);return}
   if(hands.length===2&&!charges.size&&!seal&&!hands.every(h=>h.fist)){
@@ -311,6 +325,7 @@ function idle(now){
   bloom.addColorStop(0,selected==='cinema'?'#434349':'#212c48');bloom.addColorStop(1,'#090d16');
   ctx.fillStyle=bloom;ctx.fillRect(0,0,w,h);
   ctx.fillStyle='#535b6b80';for(let x=12;x<w;x+=29)for(let y=12;y<h;y+=29)ctx.fillRect(x,y,1.35,1.35);
+  if(selected==='domain'){ctx.fillStyle='#d9c6ff';ctx.textAlign='center';ctx.font='600 36px system-ui';ctx.fillText('Domain Expansion',w/2,h/2);ctx.textAlign='start';return}
   if(selected==='teleport'){speedLines(ctx,w*.5,h*.5,w*.16,h*.8,t);return}
   if(selected==='cinema'){poster(ctx,w,h);return}
   if(selected==='ritual'){taiji(ctx,{x:w/2,y:h*.5,r:Math.min(w,h)*.36,at:now-1400-(t%2300)},now);return}

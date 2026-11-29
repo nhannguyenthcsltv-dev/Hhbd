@@ -1,4 +1,4 @@
-const clips={cinema:'absolute-cinema-meme.mp3',teleport:'goku-teleport-sound.mp3'};
+const clips={domain:'1.m4a',blast:'loud-explosion.mp3',cinema:'absolute-cinema-meme.mp3',teleport:'goku-teleport-sound.mp3'};
 export class GestureSounds {
   pending=new Map();serial=0;
   unlock(){
