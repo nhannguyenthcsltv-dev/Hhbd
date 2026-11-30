@@ -97,7 +97,7 @@ function damage(video){
 }
 export class Domain{
   constructor(play){this.play=play;this.reset()}
-  reset(){this.breakage?.layer.remove();this.breakage=null;this.phase='ready';this.fireQueued=false;this.red=this.blue=false;this.signId=null;this.poses={};this.tip=null;this.lastMask=-Infinity;this.hasMask=false}
+  reset(){this.breakage?.layer.remove();this.breakage=null;this.phase='ready';this.fireQueued=false;this.red=this.blue=false;this.signId=null;this.joinAnchor=null;this.singleSince=null;this.poses={};this.tip=null;this.lastMask=-Infinity;this.hasMask=false}
   observe(hands,face,w,h,t,domainHand,nearHead){
     this.body=face?{x:face.x/w,y:limit((face.y+face.h*.7)/h)}:{x:.5,y:.55};
     if(domainHand&&!nearHead){
@@ -114,7 +114,31 @@ export class Domain{
         this.poses.hollow=t;const tip=f[0]?p[8]:p[12];const dest={x:tip.x/w,y:tip.y/h};this.tip=this.tip?blend(this.tip,dest,.65):dest;
       }
     }
-    if(hands.length===2&&distance(hands[0].center,hands[1].center)<2.05*Math.max(...hands.map(a=>a.scale)))this.poses.join=t;
+    if(this.phase!=='open'||(this.red&&this.blue))return;
+    if(hands.length===2){
+      const [a,b]=hands;
+      if(distance(a.center,b.center)<2.3*Math.max(a.scale,b.scale)){
+        this.joinAnchor=blend(a.center,b.center,.5);this.poses.join=t;
+      }else this.joinAnchor=null;
+      this.singleSince=null;return;
+    }
+    const hand=hands[0];
+    if(!hand){this.singleSince=null;return}
+    const {center,scale,points}=hand;
+    // Overlapping palms can become one detection. Retain a recent join at
+    // the same spot, or accept a compact hand held in front of the chest.
+    const following=this.joinAnchor&&t-(this.poses.join??-Infinity)<650&&distance(center,this.joinAnchor)<scale*1.35;
+    const chest=face?Math.abs(center.x-face.x)<Math.max(face.w*1.12,scale)&&center.y>face.y+face.h*.3&&center.y<face.y+face.h*2.9:
+      Math.abs(center.x-w*.5)<w*.25&&center.y>h*.42&&center.y<h*.94;
+    const compact=distance(points[8],points[20])<scale*1.65||hand.fingers.filter(Boolean).length<=2;
+    if(following||(chest&&compact)){
+      if(this.singleSince===null||t-this.singleAt>300||distance(center,this.singleCenter)>scale*.75)this.singleSince=t;
+      this.singleAt=t;this.singleCenter=center;
+      if(following||t-this.singleSince>=260){
+        if(!following)this.joinAnchor=center;
+        this.poses.join=t;
+      }
+    }else{this.singleSince=null;this.joinAnchor=null}
   }
   command(word,t){
     const recent=k=>t-(this.poses[k]??-Infinity)<3200;
