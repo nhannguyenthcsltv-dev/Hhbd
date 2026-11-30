@@ -97,16 +97,15 @@ function damage(video){
 }
 export class Domain{
   constructor(play){this.play=play;this.reset()}
-  reset(){this.breakage?.layer.remove();this.breakage=null;this.phase='ready';this.fireQueued=false;this.red=this.blue=false;this.signId=null;this.joinAnchor=null;this.singleSince=null;this.poses={};this.tip=null;this.lastMask=-Infinity;this.hasMask=false}
-  observe(hands,face,w,h,t,domainHand,nearHead){
+  reset(){this.breakage?.layer.remove();this.breakage=null;this.phase='ready';this.fireQueued=false;this.red=this.blue=false;this.signId=null;this.signAt=-Infinity;this.joinAnchor=null;this.singleSince=null;this.poses={};this.tip=null;this.lastMask=-Infinity;this.hasMask=false}
+  observe(hands,face,w,h,t,domainHand,foreheadTouch){
     this.body=face?{x:face.x/w,y:limit((face.y+face.h*.7)/h)}:{x:.5,y:.55};
-    if(domainHand&&!nearHead){
-      if(this.signId!==domainHand.id||t-this.signAt>280)this.signSince=t;
+    if(domainHand){
+      if(this.signId!==domainHand.id||t-this.signAt>360)this.signSince=t;
       this.signId=domainHand.id;this.signAt=t;
-      if(t-this.signSince>=240)this.poses.domain=t;
-    }else{
-      this.signId=null;
-      if(nearHead)delete this.poses.domain;
+      if(t-this.signSince>=135)this.poses.domain=t;
+    }else if(foreheadTouch){
+      this.signId=null;delete this.poses.domain;
     }
     for(const hand of hands){
       const {points:p,scale:s,fingers:f}=hand;

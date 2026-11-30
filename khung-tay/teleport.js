@@ -2,24 +2,37 @@ import {clamp, dist} from './gestures.js?v=jump1';
 
 export const holdMs=2000;
 
-// Both signs use the index and middle fingers. Reserve the face and a margin
-// around it for forehead contact so a hand crossing the boundary cannot cast Domain.
-export function twoFingerSign(hand,face,w){
-  const {points:p,scale:s,fingers:f}=hand;
+// Measure reach and finger order in the hand's own frame. Screen X/Y order
+// alone changes with handedness and wrist rotation.
+export function twoFingerSign(hand,face){
+  const {points:p,scale:s,fingers}=hand;
   const i=p[8],m=p[12];
-  if(!(f[0]||f[1])||f[2]||f[3]||dist(i,m)>s*.88)return null;
-  const x=(i.x+m.x)/2,y=(i.y+m.y)/2;
+  const bx=(p[5].x+p[9].x)/2,by=(p[5].y+p[9].y)/2;
+  const vx=bx-p[0].x,vy=by-p[0].y,len=Math.hypot(vx,vy);
+  if(len<s*.22)return null;
+  const along=(a,b)=>((a.x-b.x)*vx+(a.y-b.y)*vy)/len;
+  const across=(a,b)=>((a.y-b.y)*vx-(a.x-b.x)*vy)/len;
+  const baseGap=across(p[9],p[5]);
+  const order=Math.sign(baseGap);
+  const tipGap=across(m,i)*order;
+  const crossed=Math.abs(baseGap)>.075*s&&
+    (tipGap<-.035*s||across(p[11],p[7])*order<-.045*s);
+  const reachI=along(i,p[5]),reachM=along(m,p[9]);
+  const extendsPair=Math.max(reachI,reachM)>s*.47&&Math.min(reachI,reachM)>s*.12;
+  if(!extendsPair||dist(i,m)>s*(crossed?.95:.68))return null;
+  const openPalm=fingers[2]&&fingers[3]&&along(p[16],p[13])>s*.53&&along(p[20],p[17])>s*.42;
+  if(openPalm&&!crossed)return null;
+
+  // Crossed landmarks take priority over proximity to the face. A parallel
+  // pair must actually project onto the forehead to count as a teleport.
+  if(crossed)return 'domain';
   if(face){
-    const dx=Math.abs(x-face.x)/face.w,dy=(y-face.y)/face.h;
-    if(dx<.74&&dy>-.98&&dy<.66){
-      const onForehead=tip=>Math.abs(tip.x-face.x)<face.w*.53&&
-        tip.y>face.y-face.h*.77&&tip.y<face.y-face.h*.10;
-      return f[0]&&f[1]&&dist(i,m)<=s*.5&&onForehead(i)&&onForehead(m)?'touch':'near';
-    }
-  }else if(Math.abs(x-w*.5)<w*.22)return 'near';
-  const baseX=(p[5].x+p[9].x)/2,baseY=(p[5].y+p[9].y)/2;
-  const rise=baseY-y;
-  return rise>s*.38&&rise>Math.abs(x-baseX)*.9?'domain':null;
+    const touches=tip=>Math.abs(tip.x-face.x)<face.w*.53&&
+      tip.y>face.y-face.h*.77&&tip.y<face.y-face.h*.10;
+    if(touches(i)&&touches(m)&&dist(i,m)<=s*.5&&fingers[0]&&fingers[1])return 'touch';
+  }
+  // One tip can hide the other when the cross points toward the lens.
+  return tipGap<Math.abs(baseGap)+s*.15?'domain':null;
 }
 
 export function speedLines(ctx,x,y,width,height,age){

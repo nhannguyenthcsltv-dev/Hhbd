@@ -1,7 +1,7 @@
-import {Domain} from './domain.js?v=cast7';
+import {Domain} from './domain.js?v=cross8';
 import {InkTracker} from './ink-tracker.js?v=flow1';
 import {InkMotion} from './ink-motion.js?v=flow1';
-import {Jump,holdMs,twoFingerSign,speedLines} from './teleport.js?v=sign6';
+import {Jump,holdMs,twoFingerSign,speedLines} from './teleport.js?v=cross8';
 import {GestureSounds} from './sounds.js?v=domain1';
 
 import {TIPS,clamp,dist,describe,identify,cinemaPose,stackedFists,record,circle,heldCircle} from './gestures.js?v=flow1';
@@ -18,7 +18,7 @@ const domain=new Domain(key=>clips.play(key));
 document.querySelectorAll('[data-spell]').forEach(b=>b.onclick=()=>domain.command(b.dataset.spell,performance.now()));
 let segmenter=null,lastSeenFace=-Infinity;
 const hints={
-  domain:'Bật camera và mic. Vừa giơ hai ngón cạnh mặt vừa nói một lần “Domain Expansion Infinite Void”. Chụm hoặc đan tay trước ngực rồi gọi từng màu, hoặc nói “Red and Blue”. Chụm ngón như chuẩn bị búng, nói “Hollow”, rồi “Purple”. Các nút bên dưới thay cho lời nói.', 
+  domain:'Bật camera và mic. Bắt chéo ngón trỏ và ngón giữa rồi nói một lần “Domain Expansion Infinite Void”. Chụm hoặc đan tay trước ngực rồi gọi từng màu, hoặc nói “Red and Blue”. Chụm ngón như chuẩn bị búng, nói “Hollow”, rồi “Purple”. Các nút bên dưới thay cho lời nói.', 
   teleport:'Chụm ngón trỏ và ngón giữa của một tay, chạm nhẹ lên trán và giữ gần nửa giây. Khi khung hình đứng lại, bạn có 2 giây để đổi chỗ. Hạ tay trước lần dịch chuyển tiếp theo.',
   prism:'Xòe hai tay và xoay cổ tay. Năm cạnh nối từng cặp ngón cùng tên, từ ngón cái đến ngón út. Một mặt kính đảo sáng tối của hình camera.',
   cinema:'Xòe hai tay hai bên đầu, lòng bàn tay hướng về camera. Giữ khoảng 1 giây để cả khung hình chuyển sang Absolute Cinema.',
@@ -189,7 +189,7 @@ function poseGuide(now){
   const box=$('poseGuide');
   const key=domain.phase==='ready'?'domain':domain.phase==='open'?(!domain.red||!domain.blue?'join':'hollow'):null;
   const ok=key&&now-(domain.poses[key]??-Infinity)<450;
-  const names={domain:'hai ngón giơ thẳng bên cạnh mặt',join:'tay chụm trước ngực',hollow:'tay chuẩn bị búng'};
+  const names={domain:'ngón trỏ và ngón giữa bắt chéo',join:'tay chụm trước ngực',hollow:'tay chuẩn bị búng'};
   box.hidden=mode!=='live'||(!key&&domain.phase!=='merge');
   if(!box.hidden)put(box,key?(ok?'✓ Đã nhận '+names[key]+'. ':'Đang chờ '+names[key]+'. ')+(ok?(listening?'Nói ':'Bật mic rồi nói ')+(key==='domain'?'“Domain Expansion Infinite Void”.':key==='join'?(domain.red?'“Blue”.':'“Red”.'):'“Hollow”.'):''):'✓ Đã dung hợp. Nói “Purple” để phóng cầu.');
 }
@@ -245,7 +245,7 @@ async function startVoice(){
         handled.add(i);opening.partial=[];
         if(awaitable('domain')){
           waitingForPose.set('domain',now+2000);
-          sound('Đã nghe đủ câu. Giữ hai ngón giơ cạnh mặt.');
+          sound('Đã nghe đủ câu. Giữ ngón trỏ và ngón giữa bắt chéo.');
           resolveSpokenPoses(now);
         }else sound('Camera cần ở trạng thái trực tiếp để mở Domain.');
         continue;
@@ -420,19 +420,19 @@ function processHands(now,result,at){
     }catch{face=null;faceDetector.close();faceDetector=null}
   }
   const head=now-lastSeenFace<=650?face:null;
-  const signs=hands.map(hand=>twoFingerSign(hand,head,w));
-  const touchHand=hands[signs.indexOf('touch')];
-  const nearHead=!!touchHand||signs.includes('near');
-  domain.observe(hands,head,w,h,now,hands[signs.indexOf('domain')],nearHead);
-  if(touchHand)waitingForPose.delete('domain');
+  const signs=hands.map(hand=>twoFingerSign(hand,head));
+  const domainHand=hands[signs.indexOf('domain')];
+  const touchHand=domainHand?null:hands[signs.indexOf('touch')];
+  domain.observe(hands,head,w,h,now,domainHand,!!touchHand);
   resolveSpokenPoses(now);
   poseGuide(now);
   if(touchHand&&selected!=='domain'){const guide=$('poseGuide');guide.hidden=false;put(guide,'Đã thấy hai ngón ở trán. Giữ yên gần nửa giây để dịch chuyển.');}
   if(selected==='domain'){
     put(counter,(hands.length*5)+' / 10 đầu ngón');
-    put($('status'),domain.phase==='ready'?'Vừa giơ hai ngón cạnh mặt vừa nói “Domain Expansion Infinite Void”.':domain.phase==='open'?(!domain.red||!domain.blue?'Chụm tay trước ngực và gọi '+[!domain.red&&'Red',!domain.blue&&'Blue'].filter(Boolean).join(' và ')+'.':'Chụm tay để búng rồi nói “Hollow”.'):domain.phase==='merge'?'Nói “Purple” để phóng cầu.':'Hollow Purple');return;
+    put($('status'),domain.phase==='ready'?'Bắt chéo ngón trỏ và ngón giữa rồi nói “Domain Expansion Infinite Void”.':domain.phase==='open'?(!domain.red||!domain.blue?'Chụm tay trước ngực và gọi '+[!domain.red&&'Red',!domain.blue&&'Blue'].filter(Boolean).join(' và ')+'.':'Chụm tay để búng rồi nói “Hollow”.'):domain.phase==='merge'?'Nói “Purple” để phóng cầu.':'Hollow Purple');return;
   }
   if(jump.trigger(Boolean(touchHand),now,touchHand?.id)){
+    waitingForPose.delete('domain');
     jump.capture(video,segmenter,face,touchHand.center,w,h);
     cinema=false;openSince=null;lastOpen=-Infinity;video.classList.remove('poster');
     put($('badge'),'Dịch chuyển');put($('status'),'Khung hình đang dừng. Đổi chỗ ngay!');
